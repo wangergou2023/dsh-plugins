@@ -317,12 +317,9 @@ const STEPS = [
     const STUDIO_TITLE = '音乐 MV · 工作台';
 
     function MvPanel() {
-      const [full, setFull] = React.useState(false);
-      const [nonce, setNonce] = React.useState(0);
-
-      const openExternal = React.useCallback(function (e) {
-        openStudioUrl('/api/comfyui-music-mv', STUDIO_URL + (nonce ? '?r=' + nonce : ''), e && e.currentTarget);
-      }, [nonce]);
+      // 面板里只放一张网页，别的什么都不套：界面只有一层。
+      // key 带上时间戳，点插件就重新拉一次，不吃浏览器缓存。
+      const [reloadKey] = React.useState(function () { return Date.now(); });
 
       return h('div', {
         style: {
@@ -334,42 +331,10 @@ const STEPS = [
           background: '#f6f7f9',
         },
       },
-        h('div', {
-          style: {
-            height: 30,
-            flex: '0 0 30px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            padding: '0 10px',
-            fontSize: 11.5,
-            color: 'rgba(0,0,0,.45)',
-            borderBottom: '1px solid rgba(0,0,0,.06)',
-            background: '#fff',
-          },
-        },
-          h('span', null, STUDIO_TITLE),
-          h('button', {
-            onClick: function () { setFull(function (v) { return !v; }); },
-            style: { all: 'unset', cursor: 'pointer', opacity: .65 },
-            title: full ? '退出全宽' : '铺满面板',
-          }, full ? '⤡' : '⤢'),
-          h('button', {
-            onClick: function () { setNonce(Date.now()); },
-            style: { all: 'unset', cursor: 'pointer', opacity: .65 },
-            title: '刷新工作台',
-          }, '↻'),
-          h('button', {
-            onClick: openExternal,
-            style: { all: 'unset', cursor: 'pointer', opacity: .65 },
-            title: '在浏览器里打开',
-          }, '↗ 浏览器打开'),
-          h('span', { style: { marginLeft: 'auto', opacity: .5 } }, '服务端改了要重启 DSH 才生效')
-        ),
         h('iframe', {
-          key: nonce,
-          src: STUDIO_URL + (nonce ? '?r=' + nonce : ''),
-          title: '音乐 MV 工作台',
+          key: reloadKey,
+          src: STUDIO_URL + '?r=' + reloadKey,
+          title: STUDIO_TITLE,
           style: {
             flex: '1 1 auto',
             width: '100%',

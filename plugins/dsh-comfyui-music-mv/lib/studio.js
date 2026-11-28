@@ -74,6 +74,10 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
     border-radius:8px;padding:8px 14px;cursor:pointer;white-space:nowrap}
   .cta[disabled]{opacity:.45;cursor:not-allowed}
   .cta.ghost{background:#fff;color:var(--ink);border:1px solid var(--line);font-weight:500}
+  .bar-tools{display:flex;gap:4px;margin-left:8px}
+  .bar-tools button{font-size:12px;line-height:1;padding:6px 9px;border:1px solid var(--line);
+    background:#fff;border-radius:8px;cursor:pointer;color:#57606a;white-space:nowrap}
+  .bar-tools button:hover{background:#f1f3f6;color:var(--ink)}
 
   .wrap{display:grid;grid-template-columns:344px minmax(0,1fr);gap:16px;
     padding:16px 16px 48px;align-items:start}
@@ -199,6 +203,10 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
   <span class="pill" id="pill">状态未知</span>
   <div class="stages" id="stages"></div>
   <button class="cta" id="btn-resume" style="display:none">▶ 继续</button>
+  <div class="bar-tools">
+    <button id="btn-reload" title="刷新页面">↻ 刷新</button>
+    <button id="btn-ext" title="在浏览器里打开">↗ 浏览器</button>
+  </div>
 </div>
 
 <div class="wrap">
@@ -815,6 +823,41 @@ function newProject(){
   renderAll();
 }
 
+/* ---------------- 顶栏三个小按钮 ---------------- */
+function copyText(text){
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(function(){});
+      return true;
+    }
+  } catch (err) { /* 落到下面的兜底 */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+    return true;
+  } catch (err) { return false; }
+}
+
+async function openInBrowser(){
+  try {
+    const r = await fetch(API + '/open', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: location.href }),
+    });
+    const out = await r.json().catch(function(){ return null; });
+    if (out && out.ok) { toast('已在浏览器打开'); return; }
+  } catch (err) { /* 落到复制 */ }
+  copyText(location.href);
+  toast('复制好了，粘到浏览器');
+}
+
 /* ---------------- 启动 ---------------- */
 (function boot(){
   const meta = state.meta;
@@ -833,6 +876,8 @@ function newProject(){
   $('btn-resume').addEventListener('click', resume);
   $('btn-import').addEventListener('click', importPlan);
   $('btn-new').addEventListener('click', newProject);
+  $('btn-reload').addEventListener('click', function(){ location.reload(); });
+  $('btn-ext').addEventListener('click', openInBrowser);
   $('file-import').addEventListener('change', onImportFile);
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeDrawer(); });
 
