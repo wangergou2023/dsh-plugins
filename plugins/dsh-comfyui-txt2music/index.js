@@ -208,7 +208,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
-    registerOpenRoute(webServer, '/api/comfyui-txt2music', disposers);
+    registerOpenRoute(webServer, '/api/comfyui-txt2music', disposers, webCtx);
     if (webServer === undefined) return;
 
     // ---------- meta ----------

@@ -328,7 +328,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.webServer;
-    registerOpenRoute(webServer, '/api/comfyui-firstlast', disposers);
+    registerOpenRoute(webServer, '/api/comfyui-firstlast', disposers, webCtx);
     const base = '/api/comfyui-firstlast';
 
     disposers.push(webServer.register({

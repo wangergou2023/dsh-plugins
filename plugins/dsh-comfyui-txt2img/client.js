@@ -1,29 +1,33 @@
-/** 在系统默认浏览器打开工作台。Electron 拦 window.open，所以走服务端 shell；失败退回复制地址。 */
+/** 在系统默认浏览器打开工作台。
+ *  面板跑在 dsh-app://app 里，location.origin 不是 http，拼不出能打开的地址；
+ *  所以只把 path 交给服务端，由它用 DSH_WEB_URL 拼出真地址再调起浏览器。 */
 function openStudioUrl(apiBase, path, btn) {
-  const url = location.origin + path;
   const flash = function (text) {
     if (!btn) return;
     const old = btn.textContent;
     btn.textContent = text;
     setTimeout(function () { btn.textContent = old; }, 1800);
   };
-  const copy = function () {
+  const copyAbs = function (abs) {
+    const done = function () { flash('已复制 ✓'); };
+    const fb = function () { try { window.prompt('复制这个地址，粘到浏览器打开：', abs); } catch (e) { /* 忽略 */ } };
     try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(abs).then(done, fb); return; }
       const ta = document.createElement('textarea');
-      ta.value = url; document.body.appendChild(ta); ta.select();
-      document.execCommand('copy'); document.body.removeChild(ta); flash('已复制 ✓');
-    } catch (e) { try { window.prompt('复制这个地址，粘到浏览器打开：', url); } catch (e2) { /* 忽略 */ } }
+      ta.value = abs; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta); done();
+    } catch (e) { fb(); }
   };
   fetch(apiBase + '/open', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ url: url }),
+    body: JSON.stringify({ path: path }),
   }).then(function (res) {
-    return res.json().then(function (data) { return !!(res.ok && data && data.ok); });
-  }).then(function (ok) {
-    if (ok) { flash('已在浏览器打开 ✓'); return; }
-    copy();
-  }).catch(copy);
+    return res.json().then(function (d) { return { ok: !!(res.ok && d && d.ok), url: (d && d.url) || '' }; });
+  }).then(function (r) {
+    if (r.ok) { flash('已在浏览器打开 ✓'); return; }
+    copyAbs(r.url || (location.origin + path));
+  }).catch(function () { copyAbs(location.origin + path); });
 }
 window.__ModuleLoader__.load({
   id: 'dsh-comfyui-txt2img',

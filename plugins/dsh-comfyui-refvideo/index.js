@@ -423,7 +423,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
-    registerOpenRoute(webServer, '/api/comfyui-refvideo', disposers);
+    registerOpenRoute(webServer, '/api/comfyui-refvideo', disposers, webCtx);
     if (webServer === undefined) return;
 
     disposers.push(webServer.register({
