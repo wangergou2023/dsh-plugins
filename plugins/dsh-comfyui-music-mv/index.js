@@ -1487,6 +1487,28 @@ export function apply(ctx) {
       },
     }));
 
+    /** 诊断：面板上报自己嵌在什么容器里（排查「两条滚动条」用，可随时删）。 */
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/api/comfyui-music-mv/diag',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') { sendJson(response, 405, { error: 'method_not_allowed' }); return; }
+        const chunks = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const raw = Buffer.concat(chunks).toString('utf8');
+        try {
+          const line = raw.replace(/\s+/g, ' ').slice(0, 4000);
+          const dir = path.join(DATA_DIR);
+          await fs.mkdir(dir, { recursive: true });
+          await fs.appendFile(path.join(dir, 'diag.jsonl'), line + '\n', 'utf8');
+        } catch (error) {
+          sendJson(response, 500, { ok: false, message: String((error && error.message) || error) });
+          return;
+        }
+        sendJson(response, 200, { ok: true });
+      },
+    }));
+
     /** 工作台轮询用：单任务的体检结果。 */
     disposers.push(webServer.register({
       kind: 'exact',

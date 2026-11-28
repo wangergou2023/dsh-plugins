@@ -318,26 +318,92 @@ const STEPS = [
 
     function MvPanel() {
       // 面板里只放一张网页，别的什么都不套：界面只有一层。
-      // key 带上时间戳，点插件就重新拉一次，不吃浏览器缓存。
+      // 高度不能靠 height:100%（插件槽外面套的 div 是 0 高的），
+      // 所以向上找到第一个真有高度的祖先，按它算 iframe 高度 ——
+      // 这样 iframe 正好铺满面板，滚动条只有网页里那一条。
       const [reloadKey] = React.useState(function () { return Date.now(); });
+      const [frameH, setFrameH] = React.useState(0);
+      const rootRef = React.useRef(null);
+
+      React.useLayoutEffect(function () {
+        const el = rootRef.current;
+        if (!el) return undefined;
+
+        let host = el.parentElement;
+        while (host && host !== document.body) {
+          if (host.getBoundingClientRect().height > 120) break;
+          host = host.parentElement;
+        }
+
+        function compute() {
+          const rect = el.getBoundingClientRect();
+          const bottom = host && host !== document.body
+            ? host.getBoundingClientRect().bottom
+            : window.innerHeight;
+          const height = Math.round(bottom - rect.top);
+          if (height > 200) setFrameH(function (prev) { return Math.abs(prev - height) > 1 ? height : prev; });
+        }
+
+        compute();
+        let observer = null;
+        if (window.ResizeObserver) {
+          try {
+            observer = new ResizeObserver(compute);
+            observer.observe(host && host !== document.body ? host : document.body);
+          } catch (error) { observer = null; }
+        }
+        window.addEventListener('resize', compute);
+        return function () {
+          if (observer) observer.disconnect();
+          window.removeEventListener('resize', compute);
+        };
+      }, []);
+
+      // 诊断：面板嵌在什么容器里、有没有多出来的滚动条（确认后删掉）
+      React.useEffect(function () {
+        const timer = setTimeout(function () {
+          try {
+            const frame = document.querySelector('iframe');
+            if (!frame) return;
+            const box = function (el) {
+              const b = el.getBoundingClientRect();
+              return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
+            };
+            const chain = [];
+            let node = frame;
+            while (node && chain.length < 8) {
+              const cs = getComputedStyle(node);
+              const scrolls = node.scrollHeight > node.clientHeight + 6;
+              chain.push([node.tagName, String(node.className || '').slice(0, 32), box(node), cs.overflowY, cs.height, scrolls]);
+              node = node.parentElement;
+            }
+            fetch('/api/comfyui-music-mv/diag', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                viewport: [window.innerWidth, window.innerHeight, window.devicePixelRatio],
+                doc: [document.scrollingElement.scrollHeight, document.scrollingElement.clientHeight],
+                frames: document.querySelectorAll('iframe').length,
+                frameInner: [frame.scrollHeight, frame.clientHeight],
+                chain: chain,
+              }),
+            }).catch(function () {});
+          } catch (error) { /* 诊断失败无所谓 */ }
+        }, 3500);
+        return function () { clearTimeout(timer); };
+      }, []);
 
       return h('div', {
-        style: {
-          height: '100%',
-          minHeight: 520,
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: '#f6f7f9',
-        },
+        ref: rootRef,
+        style: { width: '100%', background: '#f6f7f9' },
       },
         h('iframe', {
           key: reloadKey,
           src: STUDIO_URL + '?r=' + reloadKey,
           title: STUDIO_TITLE,
           style: {
-            flex: '1 1 auto',
             width: '100%',
+            height: frameH ? frameH + 'px' : 'calc(100vh - 100px)',
             border: '0',
             display: 'block',
             background: '#f6f7f9',

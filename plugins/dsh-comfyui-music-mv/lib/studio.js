@@ -81,9 +81,9 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
 
   .wrap{display:grid;grid-template-columns:344px minmax(0,1fr);gap:16px;
     padding:16px 16px 48px;align-items:start}
-  @media (max-width:1080px){ .wrap{grid-template-columns:minmax(0,1fr)} .col-l{position:static;max-height:none} }
-  .col-l{position:sticky;top:70px;display:flex;flex-direction:column;gap:10px;
-    max-height:calc(100vh - 86px);overflow:auto;padding-right:2px}
+  @media (max-width:1080px){ .wrap{grid-template-columns:minmax(0,1fr)} }
+  /* 左栏不做独立滚动：整页只有一条滚动条，不要一里一外两条。 */
+  .col-l{display:flex;flex-direction:column;gap:10px;padding-right:2px}
 
   .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
   .card h2{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--dim)}
@@ -384,7 +384,7 @@ function renderRail(){
   if (story.arc) html += '<br><span style="color:#6b7280">' + esc(story.arc) + '</span>';
   if (plan.twist && plan.twist.what) html += '<br><span style="color:#a15c00">第 ' + esc(plan.twist.atIndex || '?') + ' 镜揭示：' + esc(plan.twist.what) + '</span>';
   html += '</div>';
-  if (plan.lyrics) html += '<div class="note" style="white-space:pre-wrap;max-height:150px;overflow:auto">' + esc(plan.lyrics) + '</div>';
+  if (plan.lyrics) html += '<div class="note" style="white-space:pre-wrap">' + esc(plan.lyrics) + '</div>';
   html += '</div></details>';
 
   /* 资产 */
@@ -604,7 +604,7 @@ function openDrawer(index){
     + '<button class="btn" data-save-reframe="1">保存并重出这张</button>'
     + '<button class="btn" data-close="1">取消</button></div>';
   if (shot.framePromptText) {
-    html += '<div class="note" style="max-height:120px;overflow:auto">出图提示词：' + esc(shot.framePromptText) + '</div>';
+    html += '<div class="note">出图提示词：' + esc(shot.framePromptText) + '</div>';
   }
   if (shot.error) html += '<div class="note" style="color:#c6353c">上次失败：' + esc(shot.error) + '</div>';
 

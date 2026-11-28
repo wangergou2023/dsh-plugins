@@ -17,6 +17,8 @@ body{background:#f4f5f7;color:#1b1d22;font:14px/1.5 -apple-system,"Segoe UI","Mi
 a{color:#3f5bd9;text-decoration:none}
 .app{display:flex;flex-direction:column;height:100%;min-height:100%}
 .top{display:flex;align-items:center;gap:10px;padding:10px 16px;background:#fff;border-bottom:1px solid #e6e8ec;position:sticky;top:0;z-index:30}
+.tools{display:flex;gap:6px;margin-left:auto;flex:none}
+.tools .btn{white-space:nowrap}
 .top h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.2px}
 .top .sub{color:#8a8f99;font-size:12px}
 .top .right{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -115,6 +117,22 @@ textarea{resize:vertical;min-height:76px;line-height:1.6}
 `;
 
 export const KIT_JS = `
+function reloadPage() { location.reload(); }
+async function openInBrowser() {
+  const url = location.href;
+  let out = null;
+  try {
+    const res = await fetch(BOOT.api + '/open', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ url: url }),
+    });
+    out = await res.json().catch(() => null);
+    if (out && out.ok) { MVK.toast('已在浏览器打开'); return; }
+  } catch (error) { /* 落到复制 */ }
+  MVK.copyText((out && out.url) || url);
+  MVK.toast('复制好了，粘到浏览器打开');
+}
 const MVK = (() => {
   async function api(path, opts) {
     const init = Object.assign({}, opts || {});
@@ -140,6 +158,26 @@ const MVK = (() => {
     el.className = 'toast on' + (kind === 'bad' ? ' bad' : '');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.className = 'toast'; }, kind === 'bad' ? 4200 : 2200);
+  }
+  function copyText(text) {
+    const value = String(text || '');
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).catch(() => {});
+        return true;
+      }
+    } catch (error) { /* 落到兜底 */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      return true;
+    } catch (error) { return false; }
   }
   function poll(fn, ms) {
     let stopped = false, timer = 0;
@@ -195,7 +233,7 @@ const MVK = (() => {
     const cls = s === 'done' ? 'ok' : (s === 'failed' ? 'bad' : (s === 'running' ? 'acc' : 'warn'));
     return '<span class="chip ' + cls + '">' + esc(s || '等待') + '</span>';
   }
-  return { api, toast, poll, lightbox, fmt, ago, esc, bindFolds, statusChip };
+  return { api, toast, poll, lightbox, fmt, ago, esc, bindFolds, statusChip, copyText };
 })();
 `;
 
@@ -662,6 +700,7 @@ export function page(opts) {
     <h1>${title}</h1>
     <span class="sub">${o.sub || ''}</span>
     <div class="right" id="topRight">${o.right || ''}</div>
+    <div class="tools"><button class="btn tiny ghost" onclick="reloadPage()" title="重新加载这一页">↻ 刷新</button><button class="btn tiny ghost" onclick="openInBrowser()" title="在系统浏览器里打开">↗ 浏览器</button></div>
   </div>
   <div class="wrap">
     <div class="rail" id="rail">${o.rail || ''}</div>

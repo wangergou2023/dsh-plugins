@@ -266,31 +266,53 @@ function copyStudioUrl(path, btn) {
       );
     }
 
+    function usePanelHeight() {
+      const rootRef = React.useRef(null);
+      const [frameH, setFrameH] = React.useState(0);
+      React.useLayoutEffect(function () {
+        const root = rootRef.current;
+        if (!root) return;
+        const findHost = function () {
+          let node = root.parentElement;
+          while (node && node.getBoundingClientRect().height <= 120) node = node.parentElement;
+          return node;
+        };
+        const compute = function () {
+          const top = root.getBoundingClientRect().top;
+          const host = findHost();
+          const bottom = host ? host.getBoundingClientRect().bottom : window.innerHeight - 8;
+          setFrameH(Math.max(240, Math.round(bottom - top)));
+        };
+        compute();
+        const host = findHost();
+        const observer = typeof ResizeObserver !== 'undefined' && host ? new ResizeObserver(compute) : null;
+        if (observer) observer.observe(host);
+        window.addEventListener('resize', compute);
+        return function () {
+          if (observer) observer.disconnect();
+          window.removeEventListener('resize', compute);
+        };
+      }, []);
+      return [rootRef, frameH];
+    }
+
     function EditPanel() {
+      const panel = usePanelHeight();
+      const studioUrl = '/api/comfyui-imgedit/studio';
       return h('div', {
-        style: { height: '100%', minHeight: 520, display: 'flex', flexDirection: 'column', overflow: 'hidden', background: '#f4f5f7' },
+        ref: panel[0],
+        style: { width: '100%', overflow: 'hidden', background: '#f4f5f7' },
       },
-        h('div', {
-          style: { display: 'flex', alignItems: 'center', gap: 10, padding: '0 12px', height: 34, flex: 'none', borderBottom: '1px solid #e6e8ec', background: '#fff', fontSize: 12, color: '#5b6169' },
-        },
-          h('b', { style: { fontSize: 12.5, color: '#22262c' } }, "图片编辑 · 工作台"),
-          h('button', {
-            onClick: function (e) { openStudioUrl('/api/comfyui-imgedit', '/api/comfyui-imgedit/studio', e.currentTarget); },
-            style: { all: 'unset', cursor: 'pointer', marginLeft: 'auto', color: '#3f5bd9' },
-            title: '在浏览器里打开：/api/comfyui-imgedit/studio',
-          }, '↗ 浏览器打开'),
-          h('button', {
-            onClick: function () {
-              const f = document.querySelector('iframe[data-studio="' + "/api/comfyui-imgedit/studio" + '"]');
-              if (f) f.src = "/api/comfyui-imgedit/studio" + '?t=' + Date.now();
-            },
-            style: { border: '1px solid #dcdfe5', background: '#fff', borderRadius: 7, padding: '3px 9px', fontSize: 12, cursor: 'pointer' },
-          }, '↻ 刷新'),
-        ),
         h('iframe', {
-          'data-studio': "/api/comfyui-imgedit/studio",
-          src: "/api/comfyui-imgedit/studio",
-          style: { flex: 1, width: '100%', border: '0', minHeight: 480, background: '#f4f5f7' },
+          'data-studio': studioUrl,
+          src: studioUrl,
+          style: {
+            width: '100%',
+            height: panel[1] ? panel[1] + 'px' : 'calc(100vh - 100px)',
+            border: '0',
+            display: 'block',
+            background: '#f4f5f7',
+          },
         }),
       );
     }
