@@ -7,6 +7,7 @@
  * 为什么这么设计：H3 单段最多 15 秒，所以 MV 必然是 N 个镜头拼；
  * 镜头自带的音轨一律丢掉，整首歌只在拼接时压一次，音画不会串。
  */
+import { registerOpenRoute } from './lib/open-url.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1435,6 +1436,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
+    registerOpenRoute(webServer, '/api/comfyui-music-mv', disposers);
     if (webServer === undefined) return;
 
     disposers.push(webServer.register({

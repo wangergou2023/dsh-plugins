@@ -1,6 +1,7 @@
 /**
  * dsh-comfyui-upscale —— 独立的「图片放大」插件（SeedVR2 7B int8）。
  */
+import { registerOpenRoute } from './lib/open-url.js';
 import fs from 'node:fs/promises';
 import { renderStudio } from './lib/studio.js';
 import path from 'node:path';
@@ -235,6 +236,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
+    registerOpenRoute(webServer, '/api/comfyui-upscale', disposers);
     if (webServer === undefined) return;
 
     disposers.push(webServer.register({

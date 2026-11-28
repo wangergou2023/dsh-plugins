@@ -1,6 +1,7 @@
 /**
  * dsh-comfyui-txt2music —— 文生音乐插件（YuE2 3B）。
  */
+import { registerOpenRoute } from './lib/open-url.js';
 import fs from 'node:fs/promises';
 import { renderStudio } from './lib/studio.js';
 import path from 'node:path';
@@ -207,6 +208,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
+    registerOpenRoute(webServer, '/api/comfyui-txt2music', disposers);
     if (webServer === undefined) return;
 
     // ---------- meta ----------

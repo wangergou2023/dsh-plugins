@@ -1,4 +1,31 @@
 
+/** 在系统默认浏览器打开工作台。Electron 拦 window.open，所以走服务端 shell；失败退回复制地址。 */
+function openStudioUrl(apiBase, path, btn) {
+  const url = location.origin + path;
+  const flash = function (text) {
+    if (!btn) return;
+    const old = btn.textContent;
+    btn.textContent = text;
+    setTimeout(function () { btn.textContent = old; }, 1800);
+  };
+  const copy = function () {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta); flash('已复制 ✓');
+    } catch (e) { try { window.prompt('复制这个地址，粘到浏览器打开：', url); } catch (e2) { /* 忽略 */ } }
+  };
+  fetch(apiBase + '/open', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: url }),
+  }).then(function (res) {
+    return res.json().then(function (data) { return !!(res.ok && data && data.ok); });
+  }).then(function (ok) {
+    if (ok) { flash('已在浏览器打开 ✓'); return; }
+    copy();
+  }).catch(copy);
+}
 /** Electron 里 target=_blank / window.open 会被静默拦掉，改成"复制地址"。 */
 function copyStudioUrl(path, btn) {
   const url = location.origin + path;
@@ -290,7 +317,7 @@ const STEPS = [
       const [nonce, setNonce] = React.useState(0);
 
       const openExternal = React.useCallback(function (e) {
-        copyStudioUrl(STUDIO_URL + (nonce ? '?r=' + nonce : ''), e && e.currentTarget);
+        openStudioUrl('/api/comfyui-music-mv', STUDIO_URL + (nonce ? '?r=' + nonce : ''), e && e.currentTarget);
       }, [nonce]);
 
       return h('div', {
@@ -332,7 +359,7 @@ const STEPS = [
             onClick: openExternal,
             style: { all: 'unset', cursor: 'pointer', opacity: .65 },
             title: '在浏览器里打开',
-          }, '↗ 复制地址'),
+          }, '↗ 浏览器打开'),
           h('span', { style: { marginLeft: 'auto', opacity: .5 } }, '服务端改了要重启 DSH 才生效')
         ),
         h('iframe', {

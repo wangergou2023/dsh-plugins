@@ -4,6 +4,7 @@
  * 一条路：给首帧（必填）+ 尾帧（可选），描述中间发生了什么，模型补出中间过程。
  * 工作流来自用户导入的 `video_minimax_h3_i2v.json`，只补了一个 last_frame 槽位。
  */
+import { registerOpenRoute } from './lib/open-url.js';
 import fs from 'node:fs/promises';
 import { renderStudio } from './lib/studio-page.js';
 import path from 'node:path';
@@ -327,6 +328,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.webServer;
+    registerOpenRoute(webServer, '/api/comfyui-firstlast', disposers);
     const base = '/api/comfyui-firstlast';
 
     disposers.push(webServer.register({

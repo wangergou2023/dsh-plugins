@@ -1,3 +1,30 @@
+/** 在系统默认浏览器打开工作台。Electron 拦 window.open，所以走服务端 shell；失败退回复制地址。 */
+function openStudioUrl(apiBase, path, btn) {
+  const url = location.origin + path;
+  const flash = function (text) {
+    if (!btn) return;
+    const old = btn.textContent;
+    btn.textContent = text;
+    setTimeout(function () { btn.textContent = old; }, 1800);
+  };
+  const copy = function () {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = url; document.body.appendChild(ta); ta.select();
+      document.execCommand('copy'); document.body.removeChild(ta); flash('已复制 ✓');
+    } catch (e) { try { window.prompt('复制这个地址，粘到浏览器打开：', url); } catch (e2) { /* 忽略 */ } }
+  };
+  fetch(apiBase + '/open', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: url }),
+  }).then(function (res) {
+    return res.json().then(function (data) { return !!(res.ok && data && data.ok); });
+  }).then(function (ok) {
+    if (ok) { flash('已在浏览器打开 ✓'); return; }
+    copy();
+  }).catch(copy);
+}
 window.__ModuleLoader__.load({
   id: 'dsh-comfyui-txt2img',
   factory(require) {
@@ -261,22 +288,10 @@ window.__ModuleLoader__.load({
           h('b', { style: { fontSize: 12.5, color: '#22262c' } }, '文生图 · 工作台'),
           h('span', { style: { color: '#9aa0a8' } }, '提示词 / 参数 / 结果墙都在页面里'),
           h('button', {
-            onClick: function (e) {
-              const abs = location.origin + url;
-              const btn = e.currentTarget;
-              const done = function () {
-                const old = btn.textContent;
-                btn.textContent = '已复制 ✓';
-                setTimeout(function () { btn.textContent = old; }, 1600);
-              };
-              try {
-                if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(abs).then(done, function () { window.prompt('复制这个地址：', abs); });
-                else { window.prompt('复制这个地址：', abs); }
-              } catch (err) { window.prompt('复制这个地址：', abs); }
-            },
+            onClick: function (e) { openStudioUrl('/api/comfyui-txt2img', url, e.currentTarget); },
             style: { all: 'unset', cursor: 'pointer', marginLeft: 'auto', color: '#3f5bd9' },
             title: '在浏览器里打开：' + url,
-          }, '↗ 复制地址'),
+          }, '↗ 浏览器打开'),
           h('button', {
             onClick: function () {
               const f = document.querySelector('iframe[data-t2i-studio]');

@@ -4,6 +4,7 @@
  * 只管一件事：提示词 + 尺寸 + 张数 → 出图。
  * 与 ref2v 插件、与小说工坊完全解耦。
  */
+import { registerOpenRoute } from './lib/open-url.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -241,6 +242,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
+    registerOpenRoute(webServer, '/api/comfyui-txt2img', disposers);
     if (webServer === undefined) return;
 
     disposers.push(webServer.register({

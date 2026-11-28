@@ -1,6 +1,7 @@
 /**
  * dsh-comfyui-imgedit —— 独立的「图片编辑」插件（Qwen-Image 2.1）。
  */
+import { registerOpenRoute } from './lib/open-url.js';
 import fs from 'node:fs/promises';
 import { renderStudio } from './lib/studio.js';
 import path from 'node:path';
@@ -241,6 +242,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
+    registerOpenRoute(webServer, '/api/comfyui-imgedit', disposers);
     if (webServer === undefined) return;
 
     disposers.push(webServer.register({

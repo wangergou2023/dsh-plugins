@@ -1,4 +1,24 @@
 
+/** 在系统默认浏览器打开工作台。Electron 拦 window.open，所以走服务端 shell；失败退回复制地址。 */
+function openStudioUrl(apiBase, path, btn) {
+  const url = location.origin + path;
+  const flash = function (text) {
+    if (!btn) return;
+    const old = btn.textContent;
+    btn.textContent = text;
+    setTimeout(function () { btn.textContent = old; }, 1800);
+  };
+  fetch(apiBase + '/open', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: url }),
+  }).then(function (res) {
+    return res.json().then(function (data) { return !!(res.ok && data && data.ok); });
+  }).then(function (ok) {
+    if (ok) { flash('已在浏览器打开 ✓'); return; }
+    copyStudioUrl(path, btn);
+  }).catch(function () { copyStudioUrl(path, btn); });
+}
 /** Electron 里 target=_blank / window.open 会被静默拦掉，改成"复制地址"。 */
 function copyStudioUrl(path, btn) {
   const url = location.origin + path;
@@ -84,10 +104,10 @@ function copyStudioUrl(path, btn) {
         },
           h('b', { style: { fontSize: 12.5, color: '#22262c' } }, "文生音乐 · 工作台"),
           h('button', {
-            onClick: function (e) { copyStudioUrl('/api/comfyui-txt2music/studio', e.currentTarget); },
+            onClick: function (e) { openStudioUrl('/api/comfyui-txt2music', '/api/comfyui-txt2music/studio', e.currentTarget); },
             style: { all: 'unset', cursor: 'pointer', marginLeft: 'auto', color: '#3f5bd9' },
             title: '在浏览器里打开：/api/comfyui-txt2music/studio',
-          }, '↗ 复制地址'),
+          }, '↗ 浏览器打开'),
           h('button', {
             onClick: function () {
               const f = document.querySelector('iframe[data-studio="' + "/api/comfyui-txt2music/studio" + '"]');

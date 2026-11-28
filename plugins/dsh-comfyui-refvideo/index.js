@@ -4,6 +4,7 @@
  * 只管一件事：拿参考图 / 参考视频 / 参考音频 + 提示词，跑 MiniMax H3 ref2va，出 mp4。
  * 与其它面板完全解耦：不共用面板、不共用工具。
  */
+import { registerOpenRoute } from './lib/open-url.js';
 import fs from 'node:fs/promises';
 import { renderStudio } from './lib/studio.js';
 import path from 'node:path';
@@ -422,6 +423,7 @@ export function apply(ctx) {
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.get('webServer');
+    registerOpenRoute(webServer, '/api/comfyui-refvideo', disposers);
     if (webServer === undefined) return;
 
     disposers.push(webServer.register({
