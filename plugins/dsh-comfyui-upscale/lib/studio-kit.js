@@ -353,11 +353,19 @@ async function pickOutput(slot, target) {
   } catch (e) { MVK.toast(String(e.message || e), 'bad'); }
 }
 
+let OUTPUTS_CACHE = null;
+async function getOutputItems() {
+  if (!OUTPUTS_CACHE) {
+    const data = await MVK.api(BOOT.api + '/outputs');
+    OUTPUTS_CACHE = data.files || data.items || data.outputs || [];
+  }
+  return OUTPUTS_CACHE;
+}
+
 async function loadOutputs(slot) {
   const want = String(slot.accept || 'image/').split('/')[0];
   try {
-    const data = await MVK.api(BOOT.api + '/outputs');
-    const items = data.files || data.items || data.outputs || [];
+    const items = await getOutputItems();
     const out = [];
     for (const it of items) {
       if (typeof it === 'string') { out.push({ name: it, subfolder: '', label: it }); continue; }
@@ -424,17 +432,15 @@ function renderSlots() {
       sel.className = 'btn tiny';
       sel.style.maxWidth = '220px';
       sel.innerHTML = '<option value="">从 output 选…</option>';
-      sel.onclick = async () => {
-        if (sel.getAttribute('data-loaded')) return;
-        const items = await loadOutputs(slot);
+      loadOutputs(slot).then((items) => {
         items.forEach((it) => {
           const o = document.createElement('option');
           o.value = it.name + '\\n' + it.subfolder;
           o.textContent = it.label;
           sel.appendChild(o);
         });
-        sel.setAttribute('data-loaded', '1');
-      };
+        if (!items.length) sel.options[0].textContent = 'output 里没有素材';
+      }).catch(() => {});
       sel.onchange = () => {
         const raw = sel.value;
         if (!raw) return;
@@ -624,7 +630,7 @@ if (BOOT.polish) {
 });
 $('btnGen').onclick = generate;
 MVK.api(BOOT.api + '/meta').then((m) => {
-  const c = m.comfyui || {};
+  const c = m.comfyui || m.alive || {};
   $('envNote').textContent = 'ComfyUI ' + (c.version || (c.online === false ? '离线' : '—')) + ' · 空闲 ' +
     (c.vramFreeGB === undefined ? '—' : Number(c.vramFreeGB).toFixed(1)) + ' GB';
 }).catch(() => { $('envNote').textContent = ''; });
