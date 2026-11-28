@@ -26,6 +26,18 @@ a{color:#3f5bd9;text-decoration:none}
 .chip.bad{background:#fdeaea;color:#a12626}
 .chip.acc{background:#e9edff;color:#3b4fd1}
 .wrap{flex:1;display:grid;grid-template-columns:342px minmax(0,1fr);gap:18px;padding:16px;align-items:start;min-height:0}
+@media (max-width:1080px){
+  .wrap{grid-template-columns:minmax(0,1fr);gap:12px;padding:12px}
+  .rail{position:static;max-height:none;order:2;overflow:visible}
+  .main{order:1}
+  .top{flex-wrap:wrap;height:auto;min-height:46px;padding:8px 12px;gap:6px}
+  .top .sub{display:none}
+  .top .right{margin-left:0;width:100%;justify-content:flex-start;flex-wrap:wrap;gap:6px}
+}
+@media (max-width:620px){
+  .grid{grid-template-columns:minmax(0,1fr)}
+  .card{padding:12px}
+}
 .rail{display:flex;flex-direction:column;gap:12px;position:sticky;top:60px;max-height:calc(100vh - 76px);overflow:auto;padding-right:2px}
 .main{display:flex;flex-direction:column;gap:14px;min-width:0}
 .card{background:#fff;border:1px solid #e6e8ec;border-radius:12px;padding:14px}
