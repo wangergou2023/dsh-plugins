@@ -297,7 +297,9 @@ function h(strings){ return strings; }
 /* 草稿：还没开跑的项目（只写了主题 / 只生成了剧本）不在 mv-jobs.json 里，
    刷新页面要能从浏览器里恢复，否则会退回最近一个历史任务 —— 用户会以为新项目被顶掉了。 */
 const DRAFT_KEY = 'mv.studio.draft.v1';
+const ROUTE_KEY = 'mv.studio.route.v1';
 const isNewUrl = /[?&]new=1(&|$)/.test(location.search);
+const hasIdUrl = /[?&]id=/.test(location.search);
 
 function readDraft(){
   try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (err) { return null; }
@@ -314,10 +316,17 @@ function writeDraft(extra){
       megapixels: Number(val('megapixels')) || 0.4,
     }, readDraft() || {}, extra || {});
     localStorage.setItem(DRAFT_KEY, JSON.stringify(next));
+    localStorage.setItem(ROUTE_KEY, 'new');
   } catch (err) { /* 隐私模式之类，忽略 */ }
 }
 function clearDraft(){
   try { localStorage.removeItem(DRAFT_KEY); } catch (err) { /* ignore */ }
+}
+function markRoute(kind){
+  try { localStorage.setItem(ROUTE_KEY, kind); } catch (err) { /* ignore */ }
+}
+function lastRoute(){
+  try { return localStorage.getItem(ROUTE_KEY) || ''; } catch (err) { return ''; }
 }
 function gotoDraft(){
   if (!/[?&]new=1(&|$)/.test(location.search)) history.replaceState(null, '', location.pathname + '?new=1');
@@ -794,6 +803,7 @@ function schedule(){
 async function openJob(id){
   try {
     state.job = await api('/job?id=' + encodeURIComponent(id));
+    markRoute('job');
     history.replaceState(null, '', '?id=' + encodeURIComponent(id));
     await refreshJob();
   } catch (err) { toast('打不开这个任务：' + err.message); }
@@ -915,8 +925,10 @@ function newProject(){
   state.plan = null;
   state.job = null;
   state.lint = null;
-  clearDraft();
   $('theme').value = '';
+  clearDraft();
+  markRoute('new');
+  writeDraft();
   history.replaceState(null, '', location.pathname + '?new=1');
   renderAll();
 }
@@ -969,9 +981,12 @@ async function openInBrowser(){
   $('frameMegapixels').value = params.frameMegapixels || 8;
   $('megapixels').value = params.megapixels || 0.4;
 
-  /* ?new=1：新项目草稿，从浏览器里恢复，别退回历史任务 */
-  if (isNewUrl) {
+  /* ?new=1：新项目草稿，从浏览器里恢复，别退回历史任务。
+     面板重挂时 iframe 的地址会被重置成不带参数的，这时按「上次在草稿里」再恢复一次。 */
+  const resumeDraft = isNewUrl || (!hasIdUrl && !isNewUrl && lastRoute() === 'new' && !!readDraft());
+  if (resumeDraft) {
     state.job = null;
+    if (!isNewUrl) history.replaceState(null, '', location.pathname + '?new=1');
     const draft = readDraft();
     if (draft) {
       state.plan = draft.plan || null;
