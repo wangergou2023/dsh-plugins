@@ -17,7 +17,7 @@ import { applyModelOverrides } from './lib/models.js';
 import { buildPrompt as buildSongPrompt, fetchAudio as fetchSongAudio, saveAudio } from './lib/music.js';
 import { buildPrompt as buildT2iPrompt } from './lib/t2i.js';
 import {
-  LIMITS, audioDuration, buildFramePrompt, buildShotVideoPrompt, buildTailFramePrompt,
+  LIMITS, audioDuration, buildFramePrompt, buildShotVideoPrompt, buildShotVideoI2vPrompt, buildTailFramePrompt,
   buildSliceAudioPrompt, buildStitchPrompt, fetchVideo, fetchComfyImage, fetchComfyAudio,
   firstOutputImage, saveVideo, saveFrame, normalizePlan, parsePlanJson, suggestShotCount,
   charactersOf, castOf, lintPlan, segmentLyrics, composeFramePrompt, splitLook, extendSilentBeat, breakLyricDup, heroFormSpecs, trimLongActions, mergeScenes, cleanLogline, expandDialogueBeats,
@@ -524,6 +524,35 @@ async function renderShotVideo(client, job, plan, shot, options) {
   return { file, comfy, bytes: buffer.length, duration, seed: built.summary.seed, promptText: built.promptText };
 }
 
+/**
+ * 首尾帧（i2v）：首帧=本镜静帧（硬约束），尾帧=下一镜静帧（只在同场时给）。
+ * 没有参考图、没有音频——用户明确不需要口型，换来接缝更准。
+ */
+async function renderShotVideoI2v(client, job, plan, shot, options) {
+  const built = await buildShotVideoI2vPrompt(plan, shot, {
+    firstFrame: options.frameImage,
+    lastFrame: options.lastFrame,
+    aspectRatio: options.aspectRatio,
+    megapixels: options.megapixels || 0.4,
+    inputMegapixels: options.inputMegapixels || 0.9,
+    seed: options.seed,
+    lightning: options.lightning !== false,
+  });
+  applyModelOverrides(built.prompt, options.models);
+  const promptId = await client.submit(built.prompt);
+  const entry = await client.wait(promptId, options.timeoutMs || 3600000);
+  // i2v 模板只有一个存片节点，按「时长最大的 output」取，不用写死 node id
+  const { buffer, duration } = await fetchVideo(client, entry, {});
+  const fileName = `shot_${String(shot.index + 1).padStart(2, '0')}.mp4`;
+  const file = await saveVideo(path.join(DATA_DIR, job.id), fileName, buffer);
+  const comfy = await client.upload(buffer, `mv_${job.id}_${shot.index + 1}.mp4`, 'video/mp4');
+  return {
+    file, comfy, bytes: buffer.length, duration,
+    seed: built.summary.seed, promptText: built.promptText,
+    lastFrame: built.summary.lastFrame,
+  };
+}
+
 /** 抽上一镜的最后一帧，当下一镜的首帧（末帧接龙）。抽不到返回 null。 */
 async function extractTail(client, job, prevShot) {
   const dur = Number(prevShot.videoDuration) || 0;
@@ -793,7 +822,8 @@ async function execute(job, params) {
   await jobPatch(job.id, songShort ? {
     songWarning: `歌只出了 ${songDuration.toFixed(1)}s（要 ${wantedDuration}s），时间轴已按真实歌长压缩成每镜 ${(songDuration / Math.max(1, plan.shots.length)).toFixed(1)}s`,
   } : { songWarning: null });
-  // 续跑时不能把已经出好的静帧/视频冲掉：按 index 把运行时产物接回来
+  // 续跑时不能把已经出好的静帧/视频冲掉：按 index 把运行时产物接回来。
+  // 注意 stillComfy/stillFile 也要接回来——它是"这镜自己的静帧"，被末帧接龙覆盖过的 frame 拿不回来。
   const existing = new Map((job.shots || []).map((s) => [s.index, s]));
   const shots = plan.shots.map((shot) => {
     const prev = existing.get(shot.index) || {};
@@ -801,12 +831,22 @@ async function execute(job, params) {
       ...shot,
       frame: prev.frame || null,
       frameFile: prev.frameFile || null,
+      stillComfy: prev.stillComfy || null,
+      stillFile: prev.stillFile || null,
       frameVersions: prev.frameVersions || [],
-      frameStatus: prev.frame ? 'done' : 'pending',
+      frameStatus: prev.frame || prev.frameFile ? 'done' : 'pending',
       frameFromTail: prev.frameFromTail || false,
+      framePromptText: prev.framePromptText || null,
+      frameSeed: prev.frameSeed || null,
+      frameAt: prev.frameAt || null,
       video: prev.video || null,
       comfyVideo: prev.comfyVideo || null,
       videoStatus: prev.video ? 'done' : 'pending',
+      videoMode: prev.videoMode || null,
+      videoLastFrame: prev.videoLastFrame || null,
+      videoPromptText: prev.videoPromptText || null,
+      videoSeed: prev.videoSeed || null,
+      videoAt: prev.videoAt || null,
       videoDuration: prev.videoDuration || null,
       error: null,
       elapsedSeconds: prev.elapsedSeconds || 0,
@@ -947,13 +987,21 @@ async function execute(job, params) {
         await jobPatchShot(job.id, shot.index, {
           frame: still.name,
           frameFile: still.file,
+          // still* 是这镜自己的静帧，永不被末帧接龙覆盖；
+          // i2v 的首帧必须用它，不能拿被覆盖成上一镜末帧的 frame。
+          stillComfy: still.name,
+          stillFile: still.file,
           frameStatus: 'done',
           framePromptText: still.promptText,
           frameSeed: still.seed,
           frameAt: Date.now(),
           frameVersions: [...(shot.frameVersions || []), { name: still.name, file: still.file, at: Date.now() }].slice(-6),
         });
-        Object.assign(shot, { frame: still.name, frameFile: still.file, frameStatus: 'done', framePromptText: still.promptText, frameSeed: still.seed, frameAt: Date.now() });
+        Object.assign(shot, {
+          frame: still.name, frameFile: still.file, frameStatus: 'done',
+          stillComfy: still.name, stillFile: still.file,
+          framePromptText: still.promptText, frameSeed: still.seed, frameAt: Date.now(),
+        });
       } catch (error) {
         await jobPatchShot(job.id, shot.index, { frameStatus: 'failed', error: friendlyError(error) });
         throw new Error(`第 ${shot.index + 1} 镜的静帧失败：${friendlyError(error)}`);
@@ -967,16 +1015,18 @@ async function execute(job, params) {
     return;
   }
 
-  /* 6. 视频：首帧 = 本镜静帧；开了接龙就用上一镜末帧覆盖 */
+  /* 6. 视频：默认首尾帧（i2v）——首帧 = 本镜静帧，尾帧 = 下一镜静帧（同场才给）；
+        videoMode='ref2v' 才走老的参考图路线（能锁身份、能对口型，但首帧只是"参考"）。 */
   if (wantVideos) {
-    await jobPatch(job.id, { stage: 'videos', stageLabel: '逐镜生成视频' });
+    const videoMode = params.videoMode === 'ref2v' ? 'ref2v' : 'i2v';
+    await jobPatch(job.id, { stage: 'videos', stageLabel: '逐镜生成视频（' + (videoMode === 'i2v' ? '首尾帧' : '参考图') + '）' });
     const tailLink = params.tailLink !== false;
     let videosDone = 0;
     for (const shot of job.shots) {
       if (shot.video && shot.comfyVideo && params.resume !== false) continue;
-      if (!shot.frame) throw new Error(`第 ${shot.index + 1} 镜还没有静帧，先出静帧`);
-      let frameName = shot.frame;
-      if (tailLink && shot.index > 0) {
+      if (!shot.frame && !shot.stillComfy) throw new Error(`第 ${shot.index + 1} 镜还没有静帧，先出静帧`);
+      let frameName = shot.frame || shot.stillComfy;
+      if (videoMode === 'ref2v' && tailLink && shot.index > 0) {
         const prev = job.shots[shot.index - 1];
         if (prev && prev.comfyVideo) {
           try {
@@ -993,23 +1043,38 @@ async function execute(job, params) {
       await jobPatchShot(job.id, shot.index, { videoStatus: 'running', error: null, videoStartedAt: Date.now() });
       try {
         const live = job.shots.find((s) => s.index === shot.index) || shot;
-        // 对口型：这一镜唱哪句歌词，就切哪一段歌喂给模型
-        let audios = [];
-        const wantSing = params.lipSync === true || (params.lipSync !== false && !!live.dialogue);
-        if (wantSing && songName) {
-          try {
-            const slice = await sliceShotAudio(client, job, songName, live);
-            if (slice) audios = [slice];
-          } catch { /* 切片失败就当无声镜头处理，不阻断整支 */ }
+        let made;
+        if (videoMode === 'ref2v') {
+          // 对口型：这一镜唱哪句歌词，就切哪一段歌喂给模型
+          let audios = [];
+          const wantSing = params.lipSync === true || (params.lipSync !== false && !!live.dialogue);
+          if (wantSing && songName) {
+            try {
+              const slice = await sliceShotAudio(client, job, songName, live);
+              if (slice) audios = [slice];
+            } catch { /* 切片失败就当无声镜头处理，不阻断整支 */ }
+          }
+          const want = new Set(castOf(plan, live).map((c) => c.name));
+          const heroRefs = (job.heroes || []).filter((h) => want.size === 0 || want.has(h.label));
+          made = await renderShotVideo(client, job, plan, live, { ...opt, frameImage: frameName, audios, heroes: heroRefs });
+        } else {
+          /* 首帧用这镜自己的静帧，不用可能被末帧接龙覆盖过的 frame：
+             新任务有 stillComfy；老任务（ref2va 时代渲过）从 frameVersions 最后一条取回原静帧。 */
+          const ownStill = (s) => s.stillComfy || ((s.frameVersions || []).slice(-1)[0] || {}).name || s.frame;
+          const firstFrame = ownStill(live);
+          // 尾帧只在"同一场"且下一镜已经有静帧时才给：跨场跨景别两头钉死会逼模型做变形过渡
+          const next = job.shots[shot.index + 1];
+          const sameScene = !!next && String(next.sceneNo || '') === String(live.sceneNo || '') && String(next.scene || '') === String(live.scene || '');
+          const lastFrame = sameScene && next ? ownStill(next) : '';
+          made = await renderShotVideoI2v(client, job, plan, live, { ...opt, frameImage: firstFrame, lastFrame });
         }
-        const want = new Set(castOf(plan, live).map((c) => c.name));
-        const heroRefs = (job.heroes || []).filter((h) => want.size === 0 || want.has(h.label));
-        const made = await renderShotVideo(client, job, plan, live, { ...opt, frameImage: frameName, audios, heroes: heroRefs });
         await jobPatchShot(job.id, shot.index, {
           frame: frameName,
           video: made.file,
           comfyVideo: made.comfy,
           videoStatus: 'done',
+          videoMode,
+          videoLastFrame: made.lastFrame || null,
           bytes: made.bytes,
           videoPromptText: made.promptText,
           videoSeed: made.seed,
@@ -1019,6 +1084,7 @@ async function execute(job, params) {
         });
         Object.assign(shot, {
           frame: frameName, video: made.file, comfyVideo: made.comfy, videoStatus: 'done',
+          videoMode, videoLastFrame: made.lastFrame || null,
           videoDuration: made.duration, videoAt: Date.now(),
         });
         videosDone += 1;
@@ -1815,7 +1881,7 @@ export function apply(ctx) {
         if (job.status === 'running') { sendJson(response, 409, { error: 'busy', message: '这个任务还在跑' }); return; }
         // 续跑时可以覆盖一部分参数（比如把视频像素从 0.4 提到 0.6）
         if (body && body.params && typeof body.params === 'object') {
-          const allowed = ['megapixels', 'frameMegapixels', 'aspectRatio', 'tailLink', 'lipSync', 'grade', 'crop', 'seed'];
+          const allowed = ['megapixels', 'frameMegapixels', 'aspectRatio', 'tailLink', 'lipSync', 'grade', 'crop', 'seed', 'videoMode'];
           const patch = {};
           for (const key of allowed) if (body.params[key] !== undefined) patch[key] = body.params[key];
           job.params = { ...job.params, ...patch };
@@ -1854,6 +1920,7 @@ export function apply(ctx) {
           const still = await renderFrame(client, job, job.plan, shot, job.params);
           await jobStore.patchShot(id, index, {
             frame: still.name, frameFile: still.file, frameStatus: 'done', frameFromTail: false,
+            stillComfy: still.name, stillFile: still.file,
             framePromptText: still.promptText, frameSeed: still.seed, frameAt: Date.now(),
             frameVersions: [...(shot.frameVersions || []), { name: still.name, file: still.file, at: Date.now() }].slice(-6),
           });

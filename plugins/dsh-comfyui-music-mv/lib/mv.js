@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import { buildPrompt as buildRef2vPrompt } from './ref2v.js';
+import { buildPrompt as buildI2vPrompt } from './i2v.js';
 import { buildPrompt as buildT2iPrompt } from './t2i.js';
 import { MOVES, LIGHTS, cameraFragment } from './shotlang.js';
 
@@ -1775,6 +1776,54 @@ export async function buildShotVideoPrompt(plan, shot, options = {}) {
     seed: Number.isFinite(Number(shot.seed)) ? shot.seed : options.seed,
     lightning: options.lightning !== false,
     refImageSize: options.refImageSize || 'match',
+  });
+  return { ...built, promptText };
+}
+
+/* --------------------------- 首尾帧（i2v）一条路 --------------------------- */
+
+/**
+ * i2v 的提示词：没有 <Picture N> 标签，首帧/尾帧是节点输入，正文只写"中间怎么动"。
+ *
+ * 与 ref2va 的写法差异（踩过的坑）：
+ * - 不能再写"以 <Picture 1> 作为开场画面"——i2v 里没有这个标签，模型会把它当成要画一张图；
+ *   改成正面陈述"画面从给定的第一帧接下去"。
+ * - 尾帧给了就要在结尾交代一句，否则模型会自己拐去别的地方，最后几帧硬拽回来，看起来像抽搐。
+ */
+export function composeI2vPrompt(plan, shot, opts = {}) {
+  const head = [];
+  head.push('画面从给定的第一帧接下去，人物、服装、场景、光线都和第一帧一致');
+  if (shot.prop) head.push(`${shot.prop}的形状、朝向、颜色全程和第一帧里的一样，只改变它在画面里的位置`);
+  if (opts.lastFrame) head.push('最后一个画面落在给定的尾帧上：人物位置、朝向、景别向它收拢');
+  const move = (MOVES.find((m) => m.key === shot.move) || MOVES[0]).en;
+  const light = (LIGHTS.find((l) => l.key === shot.light) || LIGHTS[0]).en;
+  const nightScene = /夜|深夜|凌晨|雨夜|天黑/.test(`${shot.time || ''} ${shot.scene || ''}`);
+  const body = [
+    shot.action ? `${shot.action.replace(/[。.]\s*$/, '')}。` : '',
+    nightScene ? '夜景里主体有可读的光：脸、手和道具的轮廓在暗部里仍能看清。' : '',
+    `镜头：${move}。`,
+    `光线：${light}。`,
+    '人物表演自然连贯，画面稳定，不要文字、不要水印、不要字幕。',
+  ].filter(Boolean).join('');
+  return head.join('；') + '。' + body;
+}
+
+/**
+ * 生成这一镜的 i2v 图：首帧=本镜静帧，尾帧=下一镜静帧（只在同场时才给）。
+ * 同场才给尾帧，是因为跨场跨景别时两头钉死会逼模型做"溶化变形"，比不给还假。
+ */
+export async function buildShotVideoI2vPrompt(plan, shot, options = {}) {
+  const promptText = composeI2vPrompt(plan, shot, { lastFrame: options.lastFrame });
+  const built = await buildI2vPrompt({
+    prompt: promptText,
+    firstFrame: options.firstFrame,
+    lastFrame: options.lastFrame,
+    aspectRatio: options.aspectRatio,
+    megapixels: options.megapixels,
+    inputMegapixels: options.inputMegapixels,
+    durationSeconds: shot.seconds,
+    seed: Number.isFinite(Number(shot.seed)) ? shot.seed : options.seed,
+    lightning: options.lightning !== false,
   });
   return { ...built, promptText };
 }

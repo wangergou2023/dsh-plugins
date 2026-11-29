@@ -245,6 +245,12 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
         </label>
         <label class="field"><span>静帧(MP)</span><input id="frameMegapixels" type="number" min="0.5" max="8" step="0.5" title="静帧像素；1.5 够看清人，8 会让每张静帧慢三四倍"></label>
         <label class="field"><span>视频(MP)</span><input id="megapixels" type="number" min="0.2" max="1" step="0.05"></label>
+        <label class="field"><span>视频引擎</span>
+          <select id="videoMode" title="首尾帧：首帧硬钉在本镜静帧、尾帧钉下一镜静帧，接缝最准，没有口型；参考图：能锁身份、能对口型，但首帧只是参考">
+            <option value="i2v">首尾帧（推荐）</option>
+            <option value="ref2v">参考图（带口型）</option>
+          </select>
+        </label>
       </div>
       <div class="row">
         <button class="btn primary full" id="btn-plan">🎬 生成剧本</button>
@@ -314,6 +320,7 @@ function writeDraft(extra){
       aspectRatio: val('aspectRatio') || '',
       frameMegapixels: Number(val('frameMegapixels')) || 1.5,
       megapixels: Number(val('megapixels')) || 0.4,
+      videoMode: val('videoMode') || 'i2v',
     }, readDraft() || {}, extra || {});
     localStorage.setItem(DRAFT_KEY, JSON.stringify(next));
     localStorage.setItem(ROUTE_KEY, 'new');
@@ -826,6 +833,7 @@ function readCfg(){
     aspectRatio: $('aspectRatio').value,
     frameMegapixels: Number($('frameMegapixels').value) || 1.5,
     megapixels: Number($('megapixels').value) || 0.4,
+    videoMode: $('videoMode').value || 'i2v',
   };
 }
 
@@ -880,7 +888,7 @@ async function resume(){
      /continue 支持这几个字段覆盖。 */
   const cfg = readCfg();
   const overrides = {};
-  ['aspectRatio', 'frameMegapixels', 'megapixels'].forEach(function(k){ if (cfg[k] !== undefined && cfg[k] !== '') overrides[k] = cfg[k]; });
+  ['aspectRatio', 'frameMegapixels', 'megapixels', 'videoMode'].forEach(function(k){ if (cfg[k] !== undefined && cfg[k] !== '') overrides[k] = cfg[k]; });
   try {
     state.busy = '继续：' + phase;
     renderBusy();
@@ -985,6 +993,7 @@ async function openInBrowser(){
   if (params.aspectRatio) $('aspectRatio').value = params.aspectRatio;
   $('frameMegapixels').value = params.frameMegapixels || 1.5;
   $('megapixels').value = params.megapixels || 0.4;
+  $('videoMode').value = params.videoMode === 'ref2v' ? 'ref2v' : 'i2v';
 
   /* ?new=1：新项目草稿，从浏览器里恢复，别退回历史任务。
      面板重挂时 iframe 的地址会被重置成不带参数的，这时按「上次在草稿里」再恢复一次。 */
@@ -1001,11 +1010,12 @@ async function openInBrowser(){
       if (draft.aspectRatio) $('aspectRatio').value = draft.aspectRatio;
       if (draft.frameMegapixels) $('frameMegapixels').value = draft.frameMegapixels;
       if (draft.megapixels) $('megapixels').value = draft.megapixels;
+      if (draft.videoMode) $('videoMode').value = draft.videoMode;
     }
   }
 
   $('theme').addEventListener('input', function(){ writeDraft(); });
-  ['duration', 'aspectRatio', 'frameMegapixels', 'megapixels'].forEach(function(id){
+  ['duration', 'aspectRatio', 'frameMegapixels', 'megapixels', 'videoMode'].forEach(function(id){
     const el = $(id);
     if (el) el.addEventListener('change', function(){ writeDraft(); });
   });

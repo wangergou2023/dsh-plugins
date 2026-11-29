@@ -172,3 +172,32 @@
 **验证**：一镜 12 秒的新任务（`phase=frames`，静帧 1.0MP）跑 313 秒 → `paused / frames / 静帧就绪，等你审`，frames=1。修之前同一路径 100% 跳到拼接。
 **顺手**：静帧(MP) 面板默认从 8 降到 1.5（8MP 每张静帧要三四分钟，7 镜光静帧就半小时）；「重试/继续」现在会把面板上改过的 比例 / 静帧MP / 视频MP 一起提交，不用重建任务。
 **教训**：改 `docs/*.md` 和 `lib/*.js` 一律用编辑工具写文件，别用 PowerShell 双引号 here-string —— 反引号在里面是转义符，`` `a ``/`` `f ``/`` `v ``/`` `t `` 会吃掉后面的字母（本文件 F24 段的 `vignette`、`time/scene` 就是早先这么写坏的）。
+
+## F27 · 视频段改成 i2v 首尾帧（附：续跑合并会丢运行时字段）
+
+**背景**：原来每镜都用 ref2va（参考图生视频），首帧只是"参考"，接缝靠"抽上一镜末帧当下一镜首帧"逼近。
+实测一镜：i2v 出来的第 1 帧和静帧几乎逐像素一致（mean abs diff 4.7/255），末帧也收拢到下一镜静帧上（9.2/255，
+差的是人物姿态而不是构图）——说明硬钉上下两帧是有效的；ref2va 版本的开场帧则要重新"想象"一遍。
+
+**改动**：
+- 新建 `workflows/minimax_h3_i2v.api.json` / `.slots.json`（从 firstlast 插件搬过来，目标节点 `105:104` `MiniMaxH3ImageToVideo`）。
+- 新建 `lib/i2v.js`（`buildPrompt` / `framesForSeconds`），加上 `lib/mv.js: composeI2vPrompt` / `buildShotVideoI2vPrompt`。
+- `index.js` 视频段按 `params.videoMode` 分流：`i2v`（默认）/ `ref2v`；i2v 时不再抽末帧、不再切歌词音频。
+- 面板加「视频引擎」下拉（`lib/studio.js` 的 `#videoMode`），`/continue` 白名单加 `videoMode`，草稿/续跑都带上。
+
+**踩到的坑**：
+1. `shot.frame` 在 ref2va 时代会被末帧接龙覆盖成**上一镜的末帧**。i2v 拿它当首帧就等于拿别人的画面开场。
+   修：静帧阶段另存 `stillComfy`/`stillFile`（永不覆盖）；老任务从 `frameVersions` 最后一条回取原静帧。
+2. `execute()` 续跑时会按 plan 重新展开镜头，然后按 index 把旧产物接回来 —— 那个合并列表里**只接了 frame/frameFile/frameVersions/video/comfyVideo**，
+   新字段（`stillComfy`、`videoMode` 等）会被丢掉；而且 `frameStatus` 只看 `prev.frame`，导入任务（只有 `frameFile`）一律被判 pending。
+   修：合并时把 still/frame 文本/seed/时间戳/videoMode/videoLastFrame 全接回来，`frameStatus` 改成 `prev.frame || prev.frameFile ? 'done' : 'pending'`。
+3. 尾帧只在同场（`sceneNo` + `scene` 都相同）才给。跨场跨景别两头钉死，模型会把中间做成溶化变形，比不给还假。
+4. `/continue` 的静帧前置检查原来是 `shot.frame`，导入任务会误报「还没有静帧」。改成 `shot.frame || shot.stillComfy`。
+
+**代价**：没有口型。要口型的镜头在面板把「视频引擎」切回 `ref2v` 即可（两套模板都留在插件里）。
+
+**实测**（`test-i2v-pipeline.mjs`，2 镜管道，0.3MP / lightning）：复用已有静帧 → 两段 i2v（6.58 s / 8.71 s）→ 拼接，
+**270 秒 done**，成片 2.5 MB；第 1 镜的 `videoLastFrame` 确实指向第 2 镜的静帧。
+抽帧比对（512×288，mean abs diff /255）：第 1 镜末帧 vs 目标静帧 **7.2**、第 2 镜首帧 vs 同一静帧 **4.9** ——
+接缝两侧落在同一张图上（不同场景的两帧通常是 40+）。
+

@@ -43,9 +43,33 @@ POST /run { plan, 参数 }
       │             长度不足 95% 时补一段
       ├─ hero    : 每个角色按 heroFormSpecs 出 本体/人形/过渡 三张
       ├─ frames  : 每镜 composeFramePrompt → 参考图生图（认人）→ frame_NN.png
-      ├─ videos  : 每镜 H3（首帧=静帧，末帧接龙=上一镜末帧，<Audio N>=歌词切片）
+      ├─ videos  : 每镜 H3，两套引擎（面板「视频引擎」选，默认 i2v 首尾帧）
+      │             i2v   : 首帧=本镜静帧，尾帧=下一镜静帧（同场才给），无音频
+      │             ref2v : 首帧=静帧或上一镜末帧，+定妆图身份参考，+歌词切片对口型
       └─ stitch  : 拼接 → 转场 → 调色 → 成片 mp4
 ```
+
+### 视频段：两套引擎怎么选
+
+| | i2v（默认） | ref2va |
+|---|---|---|
+| ComfyUI 节点 | `MiniMaxH3ImageToVideo` | `MiniMaxH3ReferenceToVideo` |
+| 模板 | `workflows/minimax_h3_i2v.api.json` | `workflows/minimax_h3_ref2va.api.json` |
+| 装配 | `lib/i2v.js: buildPrompt` + `lib/mv.js: buildShotVideoI2vPrompt` | `lib/ref2v.js: buildPrompt` + `lib/mv.js: buildShotVideoI2vPrompt` 旁的 `buildShotVideoPrompt` |
+| 首帧 | **硬约束**，成片第 1 帧就是那张静帧 | 只是参考（`ref_image_size=match`） |
+| 尾帧 | 可给，硬约束 | 没有 |
+| 身份参考图 | 没有（靠首帧像素） | 最多 9 张定妆图 |
+| 音频 | 不支持 | 支持（`<Audio 1>` 对口型） |
+| 每镜额外任务 | 无 | 抽上一镜末帧当下一镜首帧 |
+
+选择理由：接缝。i2v 可以让第 N 镜的尾帧就是第 N+1 镜的静帧，上一镜停在哪、下一镜从哪开始，
+切点没有误差；ref2va 只能靠"抽上一镜末帧当下一镜首帧"逼近，误差逐镜累积，到第 7 镜已经明显不像定妆。
+代价是没有口型（用户已确认不需要）。唱词镜头仍可在面板把「视频引擎」切成 ref2va。
+
+两个坑（都在代码里注明了）：
+- `shot.frame` 会被 ref2va 的末帧接龙覆盖成上一镜的末帧，所以另存了 `stillComfy`/`stillFile`
+  （这镜自己的静帧，永不覆盖）；i2v 的首帧必须用 `stillComfy`，老任务从 `frameVersions` 最后一条回取。
+- 尾帧只在**同场**才给（`sceneNo` 与 `scene` 都相同）。跨场跨景别两头钉死，模型会把中间做成溶化变形。
 
 任务状态：`queued → running → paused（静帧就绪，等审）→ running（视频）→ done/failed/interrupted`。
 插件重载会把 running 判成 `interrupted`（`JobStore.reapOrphans`），续跑用 `POST /continue`。
