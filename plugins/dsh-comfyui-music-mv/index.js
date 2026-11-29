@@ -1257,7 +1257,7 @@ export function apply(ctx) {
       if (id) {
         const job = jobStore.get(id);
         if (!job) throw new Error('没有这个任务：' + id);
-        const frames = (job.shots || []).filter((s) => s.frame).length;
+        const frames = (job.shots || []).filter((s) => s.frame || s.frameFile).length;
         const videos = (job.shots || []).filter((s) => s.video).length;
         return text([
           `${job.id} · ${job.status} · ${job.stageLabel || job.stage}${job.elapsedSeconds ? ` · ${job.elapsedSeconds}s` : ''}`,
@@ -1828,7 +1828,7 @@ export function apply(ctx) {
           job.params = { ...job.params, ...patch };
           await jobStore.patch(id, { params: job.params });
         }
-        if (phase === 'videos' && !job.shots.some((s) => s.frame)) {
+        if (phase === 'videos' && !job.shots.some((s) => s.frame || s.frameFile)) {
           sendJson(response, 400, { error: 'no_frames', message: '还没有静帧，先出静帧' });
           return;
         }
@@ -2650,7 +2650,7 @@ export function apply(ctx) {
         const job = jobStore.get(id);
         const shot = job && Array.isArray(job.shots) ? job.shots.find((s) => s.index === index) : null;
         if (!shot || !shot.frameFile) { sendJson(response, 404, { error: 'not_found', id, index }); return; }
-        await streamFile(request, response, shot.frameFile, 'image/png');
+        await streamFile(request, response, shot.frameFile, 'image/png', { 'cache-control': 'no-cache' });
       },
     }));
 

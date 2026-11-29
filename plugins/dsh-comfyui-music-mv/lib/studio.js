@@ -139,6 +139,7 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
   .film .stagebox{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:2.35/1}
   .film video,.film img.poster{width:100%;height:100%;object-fit:contain;display:block;background:#000}
   .film .empty{color:#c7ccd4;font-size:12px;display:flex;align-items:center;justify-content:center;height:100%}
+  .film .poster-note{position:absolute;left:10px;bottom:10px;padding:3px 8px;border-radius:6px;background:rgba(0,0,0,.62);color:#e6e9ee;font-size:11px;line-height:1.5}
   .film-side{display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--dim);min-width:0}
   .film-side .big{font-size:15px;color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding-bottom:5px}
@@ -350,7 +351,7 @@ function renderTop(){
     }
     var extra = '';
     if (job && item[0] === 'frames' && job.shots && job.shots.length) {
-      var done = job.shots.filter(function(s){ return s.frame; }).length;
+      var done = job.shots.filter(function(s){ return hasFrame(s); }).length;
       extra = ' ' + done + '/' + job.shots.length;
     }
     if (job && item[0] === 'videos' && job.shots && job.shots.length) {
@@ -363,7 +364,7 @@ function renderTop(){
   var btn = $('btn-resume');
   if (job && (job.status === 'paused' || job.status === 'interrupted' || job.status === 'failed')) {
     btn.style.display = '';
-    var phase = job.stage === 'videos' ? 'videos' : (job.shots || []).some(function(s){ return s.frame; }) ? 'videos' : 'frames';
+    var phase = job.stage === 'videos' ? 'videos' : (job.shots || []).some(function(s){ return hasFrame(s); }) ? 'videos' : 'frames';
     btn.textContent = job.status === 'failed' ? '▶ 重试' : (phase === 'videos' ? '▶ 出视频' : '▶ 出静帧');
     btn.dataset.phase = phase;
   } else {
@@ -468,10 +469,15 @@ function renderRail(){
 }
 
 /* ---------------- 右栏 ---------------- */
+/* 静帧只要本地有文件就算有图（导入的项目包在 ComfyUI 没连时 frame 为空，只有 frameFile）。 */
+function hasFrame(shot){
+  return !!(shot && (shot.frameFile || shot.frame));
+}
+
 function shotStatus(shot){
   if (shot.video) return { text: '视频 ✓', cls: 'ok' };
   if (shot.videoStatus === 'running') return { text: '渲染中', cls: 'run' };
-  if (shot.frame) return { text: '静帧 ✓', cls: 'ok' };
+  if (hasFrame(shot)) return { text: '静帧 ✓', cls: 'ok' };
   if (shot.frameStatus === 'running') return { text: '出图中', cls: 'run' };
   if (shot.frameStatus === 'failed' || shot.videoStatus === 'failed') return { text: '失败', cls: 'bad' };
   return { text: '待渲染', cls: '' };
@@ -493,10 +499,11 @@ function renderMain(){
   /* 成片条 */
   html += '<div class="film"><div class="stagebox">';
   if (hasFilm) {
-    html += '<video id="film" controls preload="metadata" poster="' + (shots[0] && shots[0].frame ? API + '/frame-img?id=' + encodeURIComponent(job.id) + '&index=' + shots[0].index : '') + '"'
+    html += '<video id="film" controls preload="metadata" poster="' + (shots[0] && hasFrame(shots[0]) ? API + '/frame-img?id=' + encodeURIComponent(job.id) + '&index=' + shots[0].index : '') + '"'
       + ' src="' + API + '/media?id=' + encodeURIComponent(job.id) + '&v=' + esc(job.updatedAt || '') + '"></video>';
-  } else if (shots[0] && shots[0].frame) {
+  } else if (shots[0] && hasFrame(shots[0])) {
     html += '<img class="poster" src="' + API + '/frame-img?id=' + encodeURIComponent(job.id) + '&index=' + shots[0].index + '" alt="">';
+    html += '<span class="poster-note">还没合成 · 这是第 1 镜的静帧</span>';
   } else {
     html += '<div class="empty">还没有成片</div>';
   }
@@ -546,7 +553,7 @@ function renderMain(){
     html += '<div class="shots">';
     shots.forEach(function(shot){
       var st = shotStatus(shot);
-      var img = shot.frame ? API + '/frame-img?id=' + encodeURIComponent(job.id) + '&index=' + shot.index + '&v=' + esc(shot.frameAt || '') : '';
+      var img = hasFrame(shot) ? API + '/frame-img?id=' + encodeURIComponent(job.id) + '&index=' + shot.index + '&v=' + esc(shot.frameAt || '') : '';
       html += '<div class="shot' + (state.current === shot.index ? ' on' : '') + '" id="shot-' + esc(shot.index) + '">';
       html += '<div class="top"><span class="no">' + esc(shot.index + 1) + '</span>'
         + '<span class="dur">' + esc(Number(shot.start || 0).toFixed(1)) + '–' + esc(Number(shot.end || 0).toFixed(1)) + 's</span>'
