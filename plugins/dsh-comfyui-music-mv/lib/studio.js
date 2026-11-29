@@ -96,9 +96,11 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
   .field input,.field select,.field textarea{border:1px solid var(--line);border-radius:7px;
     padding:6px 8px;font:13px inherit;background:#fcfcfd;width:100%;min-width:0}
   .field textarea{min-height:64px;resize:vertical;line-height:1.5}
-  .row{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
+  .row .full{grid-column:1/-1}
   .btn{font-size:12px;border:1px solid var(--line);background:#fff;border-radius:7px;
-    padding:6px 10px;cursor:pointer;white-space:nowrap}
+    padding:6px 10px;cursor:pointer;white-space:nowrap;text-align:center;line-height:1.35;
+    display:inline-flex;align-items:center;justify-content:center;min-width:0;text-decoration:none;color:inherit}
   .btn:hover{border-color:#cfd4dc}
   .btn[disabled]{opacity:.45;cursor:not-allowed}
   .btn.primary{background:var(--accent-soft);border-color:#cbdcff;color:#2554d6;font-weight:600}
@@ -133,7 +135,7 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
 
   .film{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(220px,1fr);gap:14px;
     background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
-  @media (max-width:760px){ .film{grid-template-columns:minmax(0,1fr)} }
+  @media (max-width:760px){ .film{grid-template-columns:minmax(0,1fr)} .film-actions{grid-template-columns:1fr 1fr} }
   .film .stagebox{position:relative;background:#000;border-radius:8px;overflow:hidden;aspect-ratio:2.35/1}
   .film video,.film img.poster{width:100%;height:100%;object-fit:contain;display:block;background:#000}
   .film .empty{color:#c7ccd4;font-size:12px;display:flex;align-items:center;justify-content:center;height:100%}
@@ -141,7 +143,20 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
   .film-side .big{font-size:15px;color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding-bottom:5px}
   .kv b{color:var(--ink);font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .film-actions{margin-top:auto;display:flex;gap:6px;flex-wrap:wrap}
+  .film-actions{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .film-actions .full{grid-column:1/-1}
+  .film-actions.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .menu{position:relative;min-width:0}
+  .menu>summary{list-style:none;cursor:pointer;border:1px solid var(--line);background:#fff;border-radius:7px;
+    padding:6px 10px;font-size:12px;text-align:center;color:#3b4250}
+  .menu>summary::-webkit-details-marker{display:none}
+  .menu[open]>summary{border-color:#cbdcff;background:var(--accent-soft);color:#2554d6}
+  .menu-body{position:absolute;right:0;bottom:calc(100% + 4px);z-index:30;background:#fff;border:1px solid var(--line);
+    border-radius:9px;box-shadow:0 10px 26px rgba(16,24,40,.16);padding:5px;min-width:186px;
+    display:flex;flex-direction:column;gap:1px}
+  .menu-body a{font-size:12px;padding:7px 9px;border-radius:6px;color:inherit;text-decoration:none;white-space:nowrap}
+  .menu-body a:hover{background:#f2f5fa}
+  .menu-body a.zip{border-top:1px solid var(--line);margin-top:3px;padding-top:8px;color:#2554d6}
 
   .strip{display:flex;gap:4px;margin:14px 0 10px}
   .seg{height:30px;border-radius:5px;position:relative;overflow:hidden;cursor:pointer;
@@ -230,10 +245,9 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
         <label class="field"><span>视频(MP)</span><input id="megapixels" type="number" min="0.2" max="1" step="0.05"></label>
       </div>
       <div class="row">
-        <button class="btn primary" id="btn-plan">🎬 生成剧本</button>
-        <button class="btn" id="btn-run">一键到底</button>
+        <button class="btn primary full" id="btn-plan">🎬 生成剧本</button>
+        <button class="btn full" id="btn-run">▶ 一键到底（出歌 → 出片）</button>
         <button class="btn" id="btn-import">⇧ 导入</button>
-        <a class="btn" id="btn-download" style="display:none" download>⬇ 下载成片</a>
         <button class="btn" id="btn-new">＋ 新建</button>
         <input id="file-import" type="file" accept=".json,.zip,application/json,application/zip" style="display:none">
       </div>
@@ -496,15 +510,17 @@ function renderMain(){
   if (job && job.error) html += '<div class="note" style="color:#c6353c">' + esc(job.error) + '</div>';
   html += '<div class="film-actions">';
   if (hasFilm) {
-    html += '<a class="btn primary" href="' + API + '/media?id=' + encodeURIComponent(job.id) + '&dl=1" download>⬇ 下载成片</a>';
+    html += '<a class="btn primary full" href="' + API + '/media?id=' + encodeURIComponent(job.id) + '&dl=1" download>⬇ 下载成片</a>';
     html += '<a class="btn" target="_blank" rel="noreferrer" href="' + API + '/media?id=' + encodeURIComponent(job.id) + '">打开原文件</a>';
     html += '<button class="btn" data-act="stitch">重新合成</button>';
   }
   if (job) {
-    html += '<a class="btn" target="_blank" rel="noreferrer" href="' + API + '/book?id=' + encodeURIComponent(job.id) + '">导演本</a>';
-    html += '<a class="btn" target="_blank" rel="noreferrer" href="' + API + '/board?id=' + encodeURIComponent(job.id) + '">分镜板</a>';
-    html += '<a class="btn" href="' + API + '/export?id=' + encodeURIComponent(job.id) + '">导出方案</a>';
-    html += '<a class="btn" href="' + API + '/export-bundle?id=' + encodeURIComponent(job.id) + '&film=1" download title="把剧本、参数、定妆/地点/道具图、静帧、歌和成片打成一个 zip，发给别人可以直接导入继续做">⬇ 导出项目包</a>';
+    html += '<details class="menu full"><summary>⤓ 导出 / 分享</summary><div class="menu-body">';
+    html += '<a target="_blank" rel="noreferrer" href="' + API + '/book?id=' + encodeURIComponent(job.id) + '">导演本 HTML</a>';
+    html += '<a target="_blank" rel="noreferrer" href="' + API + '/board?id=' + encodeURIComponent(job.id) + '">分镜板 PNG</a>';
+    html += '<a href="' + API + '/export?id=' + encodeURIComponent(job.id) + '">方案 JSON（重新出片用）</a>';
+    html += '<a class="zip" href="' + API + '/export-bundle?id=' + encodeURIComponent(job.id) + '&film=1" download title="剧本、参数、定妆/地点/道具图、静帧、歌、成片打成一个 zip，别人导入后可以直接接着做">项目包 zip（分享给别人继续做）</a>';
+    html += '</div></details>';
   }
   html += '</div>';
   if (job && job.song && job.song.file) {
@@ -602,7 +618,7 @@ function openDrawer(index){
   html += '<label class="field"><span>时长</span><input type="number" step="0.1" min="2" max="15" data-f="seconds" value="' + esc(shot.seconds) + '"></label>';
   html += '</div>';
   html += '<label class="field" style="margin-top:8px"><span>动作（画面里发生什么）</span><textarea data-f="action">' + esc(shot.action || '') + '</textarea></label>';
-  html += '<div class="film-actions" style="margin-top:10px">'
+  html += '<div class="film-actions three" style="margin-top:10px">'
     + '<button class="btn primary" data-save="1">保存</button>'
     + '<button class="btn" data-save-reframe="1">保存并重出这张</button>'
     + '<button class="btn" data-close="1">取消</button></div>';
@@ -723,18 +739,9 @@ async function openJob(id){
   } catch (err) { toast('打不开这个任务：' + err.message); }
 }
 
-function syncDownload(){
-  const btn = $('btn-download');
-  if (!btn) return;
-  const job = state.job;
-  const ready = !!(job && job.file && job.status === 'done');
-  btn.style.display = ready ? '' : 'none';
-  if (ready) btn.href = API + '/media?id=' + encodeURIComponent(job.id) + '&dl=1';
-}
-
 function renderAll(){
   try {
-    syncDownload(); renderTop(); renderRail(); renderMain();
+    renderTop(); renderRail(); renderMain();
   } catch (error) {
     document.title = 'ERR ' + ((error && error.message) || error);
     console.error(error);
