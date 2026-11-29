@@ -144,6 +144,7 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
   .film-side .big{font-size:15px;color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .kv{display:flex;justify-content:space-between;gap:10px;border-bottom:1px dashed var(--line);padding-bottom:5px}
   .kv b{color:var(--ink);font-weight:600;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .kv.wrap b{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.5}
   .film-actions{margin-top:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px}
   .film-actions .full{grid-column:1/-1}
   .film-actions.three{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -293,6 +294,35 @@ const state = {
 function $(id){ return document.getElementById(id); }
 function h(strings){ return strings; }
 
+/* 草稿：还没开跑的项目（只写了主题 / 只生成了剧本）不在 mv-jobs.json 里，
+   刷新页面要能从浏览器里恢复，否则会退回最近一个历史任务 —— 用户会以为新项目被顶掉了。 */
+const DRAFT_KEY = 'mv.studio.draft.v1';
+const isNewUrl = /[?&]new=1(&|$)/.test(location.search);
+
+function readDraft(){
+  try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); } catch (err) { return null; }
+}
+function writeDraft(extra){
+  if (state.job) return; /* 有任务时不动草稿 */
+  try {
+    const val = function(id){ const el = $(id); return el ? el.value : ''; };
+    const next = Object.assign({
+      theme: (val('theme') || '').trim(),
+      duration: Number(val('duration')) || 60,
+      aspectRatio: val('aspectRatio') || '',
+      frameMegapixels: Number(val('frameMegapixels')) || 8,
+      megapixels: Number(val('megapixels')) || 0.4,
+    }, readDraft() || {}, extra || {});
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(next));
+  } catch (err) { /* 隐私模式之类，忽略 */ }
+}
+function clearDraft(){
+  try { localStorage.removeItem(DRAFT_KEY); } catch (err) { /* ignore */ }
+}
+function gotoDraft(){
+  if (!/[?&]new=1(&|$)/.test(location.search)) history.replaceState(null, '', location.pathname + '?new=1');
+}
+
 function esc(v){
   return String(v === undefined || v === null ? '' : v)
     .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
@@ -378,7 +408,22 @@ function renderRail(){
   const plan = (job && job.plan) || state.plan;
   const rail = $('rail');
   if (!plan) {
-    rail.innerHTML = '<div class="empty-state">还没有剧本。左边写一句主题，点「生成剧本」。</div>';
+    var empty = '<div class="empty-state">还没有剧本。左边写一句主题，点「生成剧本」。</div>';
+    if (state.jobs && state.jobs.length) {
+      empty += '<details open><summary>最近生成<em>' + esc(state.jobs.length) + '</em></summary><div class="dbody"><div class="hist">';
+      state.jobs.slice(0, 8).forEach(function(item){
+        var title = (item.plan && item.plan.title) ? '《' + item.plan.title + '》' : item.id;
+        empty += '<button data-open="' + esc(item.id) + '">'
+          + '<b>' + esc(title) + '</b>'
+          + '<span class="st">' + esc(item.status) + (item.stageLabel ? ' · ' + esc(item.stageLabel) : '') + '</span>'
+          + '</button>';
+      });
+      empty += '</div></div></details>';
+    }
+    rail.innerHTML = empty;
+    rail.querySelectorAll('[data-open]').forEach(function(btn){
+      btn.addEventListener('click', function(){ openJob(btn.dataset.open); });
+    });
     return;
   }
 
@@ -488,7 +533,15 @@ function renderMain(){
   const plan = (job && job.plan) || state.plan;
   const main = $('main');
 
-  if (!plan) { main.innerHTML = ''; return; }
+  if (!plan) {
+    main.innerHTML = '<div class="film"><div class="stagebox"><div class="empty">先写一句主题，再点左栏「🎬 生成剧本」</div></div><div class="film-side">'
+      + '<div class="big">新项目</div>'
+      + '<div class="kv wrap"><span>三步</span><b>写主题 → 生成剧本 → 一键到底</b></div>'
+      + '<div class="kv wrap"><span>成本</span><b>剧本不占 GPU（20–60 秒），出片才开工</b></div>'
+      + '<div class="kv wrap"><span>草稿</span><b>没开跑之前刷新不会丢</b></div>'
+      + '</div></div>';
+    return;
+  }
 
   var shots = (job && job.shots && job.shots.length) ? job.shots : (plan.shots || []);
   var total = shots.reduce(function(a, s){ return a + (Number(s.seconds) || 0); }, 0);
@@ -776,6 +829,8 @@ async function makePlan(){
     state.plan = out.plan;
     state.job = null;
     state.lint = out.lint || null;
+    gotoDraft();
+    writeDraft({ plan: out.plan, lint: out.lint || null });
     renderAll();
     toast('剧本好了：' + (out.plan.shots || []).length + ' 镜');
   } catch (err) { toast('失败：' + err.message); }
@@ -847,6 +902,8 @@ async function onImportFile(event){
     state.plan = out.plan;
     state.job = null;
     state.lint = null;
+    gotoDraft();
+    writeDraft({ plan: out.plan, lint: null });
     renderAll();
     toast('方案已导入：' + (out.plan.shots || []).length + ' 镜');
   } catch (err) { toast('导入失败：' + err.message); }
@@ -858,8 +915,9 @@ function newProject(){
   state.plan = null;
   state.job = null;
   state.lint = null;
+  clearDraft();
   $('theme').value = '';
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', location.pathname + '?new=1');
   renderAll();
 }
 
@@ -910,6 +968,27 @@ async function openInBrowser(){
   if (params.aspectRatio) $('aspectRatio').value = params.aspectRatio;
   $('frameMegapixels').value = params.frameMegapixels || 8;
   $('megapixels').value = params.megapixels || 0.4;
+
+  /* ?new=1：新项目草稿，从浏览器里恢复，别退回历史任务 */
+  if (isNewUrl) {
+    state.job = null;
+    const draft = readDraft();
+    if (draft) {
+      state.plan = draft.plan || null;
+      state.lint = draft.lint || null;
+      if (draft.theme) $('theme').value = draft.theme;
+      if (draft.duration) $('duration').value = draft.duration;
+      if (draft.aspectRatio) $('aspectRatio').value = draft.aspectRatio;
+      if (draft.frameMegapixels) $('frameMegapixels').value = draft.frameMegapixels;
+      if (draft.megapixels) $('megapixels').value = draft.megapixels;
+    }
+  }
+
+  $('theme').addEventListener('input', function(){ writeDraft(); });
+  ['duration', 'aspectRatio', 'frameMegapixels', 'megapixels'].forEach(function(id){
+    const el = $(id);
+    if (el) el.addEventListener('change', function(){ writeDraft(); });
+  });
 
   $('btn-plan').addEventListener('click', makePlan);
   $('btn-run').addEventListener('click', runAll);

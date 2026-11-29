@@ -1514,13 +1514,15 @@ export function apply(ctx) {
         if (request.method !== 'GET') { sendJson(response, 405, { error: 'method_not_allowed' }); return; }
         const url = new URL(request.url || '/', 'http://localhost');
         const id = String(url.searchParams.get('id') || '');
+        // ?new=1 = 新项目（草稿）：不要退回最近一次历史任务，否则刷新会把新项目顶掉
+        const wantNew = url.searchParams.get('new') === '1';
         let job = null;
         let lint = null;
         let jobs = [];
         let probe = null;
         try {
           await jobStore.refresh();
-          job = (id ? jobStore.get(id) : null) || jobStore.list()[0] || null;
+          job = wantNew ? null : ((id ? jobStore.get(id) : null) || jobStore.list()[0] || null);
           jobs = jobStore.list().slice(0, 20);
           if (job && job.plan) lint = lintPlan(job.plan);
         } catch (error) {
