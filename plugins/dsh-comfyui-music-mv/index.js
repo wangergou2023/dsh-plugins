@@ -34,7 +34,7 @@ import { cinematicPass } from './lib/grade.js';
 import { buildBookHtml } from './lib/book.js';
 import { buildBoard } from './lib/board.js';
 import { renderStudio } from './lib/studio.js';
-import { text, llmText, friendlyError } from './lib/llm.js';
+import { text, llmText, llmJson, friendlyError } from './lib/llm.js';
 import { planSystemPrompt, planScriptPrompt, shotsPrompt, shotBatches, scenesForBatch } from './lib/prompts.js';
 import { repairBookend, relieveSilence, reviewPlan, comparePlans, comparePlansFair, rewriteShots, addWarmBeat, focusSignShot } from './lib/repairs.js';
 import { JobStore } from './lib/jobs.js';
@@ -146,49 +146,14 @@ async function generatePlan(ctx, params) {
   if (String(params.style || '').trim()) userLines.push(`曲风必须贴近：${String(params.style).trim()}`);
   if (String(params.lyrics || '').trim()) userLines.push(`歌词用我给的这版（只补段落标记，不要重写）：\n${String(params.lyrics).trim()}`);
 
-  if (shotCount <= 10) {
-    // 剧本是抽样的：同一套提示词跑两次，体检可能一次 100 分、一次 70 分
-    // （实测《放水》第一版 8 项不过，《灯要熄了》同规则下 26/26 全过）。
-    // 所以这里取 3 次里最好的一版——只花 LLM 时间，不占 GPU。
-    let best = null;
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      const { text: raw, model } = await llmText(ctx, planSystemPrompt(shotCount, duration), userLines.join('\n'), { maxTokens: 6000 });
-      let plan;
-      try {
-        plan = normalizePlan(parsePlanJson(raw), { duration, shotCount });
-      } catch (error) {
-        if (attempt === 3 && !best) throw error;
-        continue;
-      }
-      plan = extendSilentBeat(plan);
-      plan = breakLyricDup(plan);
-      plan = relieveSilence(plan);
-      plan = await addWarmBeat(ctx, plan);
-      plan = assignPropSlots(plan);
-      plan = await repairBookend(ctx, plan);
-      plan = await focusSignShot(ctx, plan);
-  plan = forceSignShot(plan);
-  plan = ensureOtsPair(plan);
-      plan = enforceReversePair(plan);
-      plan = trimLongActions(plan);
-      plan = mergeScenes(plan);
-      plan = cleanLogline(plan);
-      plan = dedupePerformance(plan);
-      plan = dedupeLabels(plan);
-      plan = linkWarmProp(plan);
-      plan = fixSizeRuns(plan);
-      plan = fixMoveRuns(plan);
-      plan = diversifyChannels(plan);
-      const lint = lintPlan(plan);
-      if (!best || lint.score > best.lint.score) best = { plan, model, raw, lint, attempt };
-      if (lint.score >= 96) break;
-    }
-    return { plan: best.plan, model: best.model, raw: best.raw, lint: best.lint, attempts: best.attempt };
-  }
-
-  // 长片（>10 镜）：先出剧本骨架，再分批补分镜——一次输出 21 镜会被截断
-  const { text: rawHead, model } = await llmText(ctx, planScriptPrompt(duration), userLines.join('\n'), { maxTokens: 5200 });
-  const head = parsePlanJson(rawHead);
+  // 一律两阶段：先出剧本骨架，再分批补分镜。
+  // 原因：现在这个模型（autodl/DeepSeek-V4.1-Flash-1017）推理极长、不认 reasoningEffort，
+  // 一次让它同时产出歌词+人物+场次+分镜，推理会把整个输出额度烧光，正文是空的；
+  // 拆成小问题它才肯收尾，分镜也才能稳定拿到合法 JSON。
+  const headGot = await llmJson(ctx, planScriptPrompt(duration), userLines.join('\n'), { maxTokens: 9000, what: '剧本骨架' });
+  const rawHead = headGot.raw;
+  const model = 'auto';
+  const head = headGot.data;
   const shots = [];
   const batches = shotBatches(shotCount, duration);
   for (let bi = 0; bi < batches.length; bi += 1) {
@@ -211,8 +176,8 @@ async function generatePlan(ctx, params) {
         lyrics: head.lyrics,
       }, null, 1),
     ].filter(Boolean).join('\n\n');
-    const { text: rawShots } = await llmText(ctx, shotsPrompt(batch.count, batch.from, batch.to, bi + 1, batches.length), context, { maxTokens: 4000 });
-    const part = parsePlanJson(rawShots);
+    const partGot = await llmJson(ctx, shotsPrompt(batch.count, batch.from, batch.to, bi + 1, batches.length), context, { maxTokens: 12000, what: '分镜表' });
+    const part = partGot.data;
     if (Array.isArray(part && part.shots)) shots.push(...part.shots);
   }
   if (!shots.length) throw new Error('分镜生成失败：模型返回里没有 shots');

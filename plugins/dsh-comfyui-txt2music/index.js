@@ -297,13 +297,12 @@ export function apply(ctx) {
         ].join('\n');
 
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 90000);
+        const timer = setTimeout(() => controller.abort(), 300000);
         try {
           const options = {
             messages: hostMessages(system, `曲风描述：\n${raw}`),
             maxTokens: 500,
             signal: controller.signal,
-            reasoningEffort: 'off',
           };
           if (selection) {
             options.provider = selection.provider;
@@ -325,14 +324,20 @@ export function apply(ctx) {
             return text;
           };
 
+          // 重推理的模型会把输出额度全烧在推理上：正文空就翻倍额度再问。
           let out = '';
-          try {
-            out = (await consume(options)).trim();
-          } catch {
-            const fallback = { ...options };
-            delete fallback.reasoningEffort;
-            out = (await consume(fallback)).trim();
+          let lastError = null;
+          const firstBudget = options.maxTokens;
+          for (const maxTokens of [firstBudget, firstBudget * 4, firstBudget * 12]) {
+            try {
+              out = (await consume({ ...options, maxTokens })).trim();
+            } catch (error) {
+              lastError = error;
+              out = '';
+            }
+            if (out) break;
           }
+          if (!out && lastError) throw lastError;
 
           if (!out) { sendJson(response, 502, { error: 'empty_completion', message: '模型没有返回正文，换个模型再试' }); return; }
           sendJson(response, 200, { text: out, model: selection ? selection.model : 'default' });
@@ -429,13 +434,12 @@ export function apply(ctx) {
           : `曲风：${style || '（未指定）'}\n语言：${language}\n\n原歌词：\n${original}`;
 
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 180000);
+        const timer = setTimeout(() => controller.abort(), 400000);
         try {
           const options = {
             messages: hostMessages(system, user),
             maxTokens: 2400,
             signal: controller.signal,
-            reasoningEffort: 'off',
           };
           if (selection) {
             options.provider = selection.provider;
@@ -457,14 +461,20 @@ export function apply(ctx) {
             return text;
           };
 
+          // 重推理的模型会把输出额度全烧在推理上：正文空就翻倍额度再问。
           let out = '';
-          try {
-            out = (await consume(options)).trim();
-          } catch {
-            const fallback = { ...options };
-            delete fallback.reasoningEffort;
-            out = (await consume(fallback)).trim();
+          let lastError = null;
+          const firstBudget = options.maxTokens;
+          for (const maxTokens of [firstBudget, firstBudget * 4, firstBudget * 12]) {
+            try {
+              out = (await consume({ ...options, maxTokens })).trim();
+            } catch (error) {
+              lastError = error;
+              out = '';
+            }
+            if (out) break;
           }
+          if (!out && lastError) throw lastError;
 
           if (!out) { sendJson(response, 502, { error: 'empty_completion', message: '模型没有返回歌词，换个模型再试' }); return; }
           sendJson(response, 200, { text: out, model: selection ? selection.model : 'default' });

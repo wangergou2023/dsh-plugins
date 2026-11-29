@@ -619,7 +619,7 @@ export function apply(ctx) {
           : null;
 
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 120000);
+        const timer = setTimeout(() => controller.abort(), 480000);
         const seen = new Set();
         const debug = {
           at: new Date().toISOString(),
@@ -642,10 +642,10 @@ export function apply(ctx) {
           } catch { /* 诊断写不进去不影响主流程 */ }
         };
         try {
-          const buildOptions = (parts, stripEffort) => {
+          const buildOptions = (parts, stripEffort, tokens) => {
             const opts = {
               messages: hostMessagesWithParts(system, parts),
-              maxTokens: 2400,
+              maxTokens: tokens || 2400,
               signal: controller.signal,
             };
             if (!stripEffort) opts.reasoningEffort = 'off';
@@ -705,6 +705,23 @@ export function apply(ctx) {
               out = '';
             }
             if (out) { vision = attempt.vision; break; }
+          }
+          // 正文空多半是推理把额度吃光了：换更大的额度再问一轮。
+          if (!out) {
+            for (const tokens of [8000, 20000]) {
+              for (const attempt of plan) {
+                const label = (attempt.vision ? 'vision' : 'text') + '·' + tokens;
+                try {
+                  out = (await consume(buildOptions(attempt.parts, attempt.stripEffort, tokens))).trim();
+                  debug.attempts.push({ attempt: label, ok: out !== '', chars: out.length });
+                } catch (error) {
+                  debug.attempts.push({ attempt: label, ok: false, error: String((error && error.message) || error) });
+                  out = '';
+                }
+                if (out) { vision = attempt.vision; break; }
+              }
+              if (out) break;
+            }
           }
           debug.mode = vision ? 'vision' : 'text-only';
           debug.error = debug.error || (lastError ? String((lastError && lastError.message) || lastError) : null);

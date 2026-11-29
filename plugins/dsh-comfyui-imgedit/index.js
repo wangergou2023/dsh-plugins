@@ -462,15 +462,15 @@ export function apply(ctx) {
         const visionContent = [{ type: 'text', text: baseText }, ...visionParts];
 
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 120000);
+        const timer = setTimeout(() => controller.abort(), 420000);
         try {
-          const build = (content, stripEffort) => {
+          const build = (content, stripEffort, tokens) => {
             const opts = {
               messages: [
                 { id: randomUUID(), role: 'system', content: [{ type: 'text', text: system }], source: { kind: 'system-prompt' } },
                 { id: randomUUID(), role: 'user', content, source: { kind: 'user' } },
               ],
-              maxTokens: 1200,
+              maxTokens: tokens || 1200,
               signal: controller.signal,
             };
             if (!stripEffort) opts.reasoningEffort = 'off';
@@ -521,6 +521,26 @@ export function apply(ctx) {
               log.push({ attempt: label, ok: false, error: String((error && error.message) || error) });
             }
             if (out) { sawImages = attempt.vision; break; }
+          }
+
+          // 正文空多半是推理把额度吃光了：换更大的额度再问一轮。
+          if (!out) {
+            for (const tokens of [6000, 16000]) {
+              for (const attempt of attempts) {
+                const label = (attempt.vision ? 'vision' : 'text') + '·' + tokens;
+                tried.push(label);
+                try {
+                  out = (await consume(build(attempt.content, attempt.stripEffort, tokens))).trim();
+                  log.push({ attempt: label, ok: out !== '', chars: out.length });
+                } catch (error) {
+                  lastError = error;
+                  out = '';
+                  log.push({ attempt: label, ok: false, error: String((error && error.message) || error) });
+                }
+                if (out) { sawImages = attempt.vision; break; }
+              }
+              if (out) break;
+            }
           }
 
           try {

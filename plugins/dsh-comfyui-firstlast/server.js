@@ -586,21 +586,29 @@ export function apply(ctx) {
         ];
 
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 120000);
+        const timer = setTimeout(() => controller.abort(), 420000);
         try {
-          let out = '';
-          for await (const chunk of llm.stream({
-            messages,
-            maxTokens: 1200,
-            signal: controller.signal,
-            reasoningEffort: 'off',
-            ...(selection ? { provider: selection.provider, model: selection.model } : {}),
-          })) {
-            if (!chunk) continue;
-            if (chunk.type === 'text-delta' && typeof chunk.text === 'string') out += chunk.text;
-            else if (chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
-              if (!out) out += chunk.block.text;
+          const consume = async (maxTokens) => {
+            let text = '';
+            for await (const chunk of llm.stream({
+              messages,
+              maxTokens,
+              signal: controller.signal,
+              ...(selection ? { provider: selection.provider, model: selection.model } : {}),
+            })) {
+              if (!chunk) continue;
+              if (chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
+              else if (chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
+                if (!text) text += chunk.block.text;
+              }
             }
+            return text;
+          };
+          // 重推理的模型会把输出额度全烧在推理上：正文空就翻倍额度再问。
+          let out = '';
+          for (const maxTokens of [1200, 5000, 14000]) {
+            out = (await consume(maxTokens)).trim();
+            if (out) break;
           }
           const polished = out.trim().replace(/^```[\w]*\n?|```$/g, '').trim();
           if (!polished) return sendJson(response, 502, { error: '模型没有返回正文，稍后再试' });
