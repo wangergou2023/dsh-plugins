@@ -813,6 +813,10 @@ async function execute(job, params) {
     };
   });
   await jobPatch(job.id, { plan, shots, total: shots.length });
+  // 关键：job 是入参对象，jobStore.create() 给的 shots 是 []；这里不把新排的镜头接回去，
+  // 下面「静帧」「视频」两个循环就会跑 0 次 → framesDone=true 且没有视频 → 直接冲到拼接，
+  // 报「没有可拼接的镜头视频」。
+  job = { ...job, plan, shots, total: shots.length };
 
   /* 4. 角色定妆图：每个角色一张，全片复用 */
   await jobPatch(job.id, { stage: 'hero', stageLabel: '生成角色定妆图' });
@@ -836,6 +840,12 @@ async function execute(job, params) {
     heroes,
     hero: heroes[0] ? { file: heroes[0].file, name: heroes[0].comfy } : null,
   });
+  // 这些资产下面「静帧/视频」都要当参考图用，必须接回内存里的 job（create() 时是空的）
+  job = {
+    ...job,
+    heroes,
+    hero: heroes[0] ? { file: heroes[0].file, name: heroes[0].comfy } : null,
+  };
 
   /* 4b. 地点定妆图：每个地点一张空镜，之后这一场的每一镜都拿它当空间参考 */
   if (params.scenePlates !== false) {
@@ -861,6 +871,7 @@ async function execute(job, params) {
         }
       }
       await jobPatch(job.id, { plates: plates.filter(Boolean) });
+      job = { ...job, plates: plates.filter(Boolean) };
     }
   }
 
@@ -888,6 +899,7 @@ async function execute(job, params) {
         }
       }
       await jobPatch(job.id, { props: assets.filter(Boolean) });
+      job = { ...job, props: assets.filter(Boolean) };
     }
   }
 
@@ -909,6 +921,9 @@ async function execute(job, params) {
 
   /* 5. 静帧：每镜一张，先给人看，不满意可以单张重 roll */
   const phase = phase0;
+  if (!job.shots || !job.shots.length) {
+    throw new Error('分镜表是空的：先点「生成剧本」拿到分镜表，再开跑');
+  }
   const wantFrames = phase === 'all' || phase === 'frames';
   const wantVideos = phase === 'all' || phase === 'videos';
   const opt = {
@@ -938,6 +953,7 @@ async function execute(job, params) {
           frameAt: Date.now(),
           frameVersions: [...(shot.frameVersions || []), { name: still.name, file: still.file, at: Date.now() }].slice(-6),
         });
+        Object.assign(shot, { frame: still.name, frameFile: still.file, frameStatus: 'done', framePromptText: still.promptText, frameSeed: still.seed, frameAt: Date.now() });
       } catch (error) {
         await jobPatchShot(job.id, shot.index, { frameStatus: 'failed', error: friendlyError(error) });
         throw new Error(`第 ${shot.index + 1} 镜的静帧失败：${friendlyError(error)}`);
@@ -955,6 +971,7 @@ async function execute(job, params) {
   if (wantVideos) {
     await jobPatch(job.id, { stage: 'videos', stageLabel: '逐镜生成视频' });
     const tailLink = params.tailLink !== false;
+    let videosDone = 0;
     for (const shot of job.shots) {
       if (shot.video && shot.comfyVideo && params.resume !== false) continue;
       if (!shot.frame) throw new Error(`第 ${shot.index + 1} 镜还没有静帧，先出静帧`);
@@ -967,6 +984,7 @@ async function execute(job, params) {
             if (tail) {
               frameName = tail.name;
               await jobPatchShot(job.id, shot.index, { frame: tail.name, frameFile: tail.file, frameFromTail: true });
+              Object.assign(shot, { frame: tail.name, frameFile: tail.file, frameFromTail: true });
             }
           } catch { /* 抽不到就用本镜自己的静帧，不阻断 */ }
         }
@@ -999,11 +1017,19 @@ async function execute(job, params) {
           videoAt: Date.now(),
           elapsedSeconds: Math.round((Date.now() - (shot.videoStartedAt || Date.now())) / 1000),
         });
-        await jobPatch(job.id, { done: job.shots.filter((s) => s.videoStatus === 'done').length });
+        Object.assign(shot, {
+          frame: frameName, video: made.file, comfyVideo: made.comfy, videoStatus: 'done',
+          videoDuration: made.duration, videoAt: Date.now(),
+        });
+        videosDone += 1;
+        await jobPatch(job.id, { done: videosDone });
       } catch (error) {
         await jobPatchShot(job.id, shot.index, { videoStatus: 'failed', error: friendlyError(error) });
         throw new Error(`第 ${shot.index + 1} 个镜头失败：${friendlyError(error)}`);
       }
+    }
+    if (!videosDone && !job.shots.some((s) => s.video)) {
+      throw new Error('这一遍没有生成任何镜头视频（镜头表为空？请回到剧本检查分镜）');
     }
   }
 

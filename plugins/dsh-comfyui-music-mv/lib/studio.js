@@ -243,7 +243,7 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
             <option>3:4 (Portrait Standard)</option>
           </select>
         </label>
-        <label class="field"><span>静帧(MP)</span><input id="frameMegapixels" type="number" min="1" max="16" step="0.5"></label>
+        <label class="field"><span>静帧(MP)</span><input id="frameMegapixels" type="number" min="0.5" max="8" step="0.5" title="静帧像素；1.5 够看清人，8 会让每张静帧慢三四倍"></label>
         <label class="field"><span>视频(MP)</span><input id="megapixels" type="number" min="0.2" max="1" step="0.05"></label>
       </div>
       <div class="row">
@@ -312,7 +312,7 @@ function writeDraft(extra){
       theme: (val('theme') || '').trim(),
       duration: Number(val('duration')) || 60,
       aspectRatio: val('aspectRatio') || '',
-      frameMegapixels: Number(val('frameMegapixels')) || 8,
+      frameMegapixels: Number(val('frameMegapixels')) || 1.5,
       megapixels: Number(val('megapixels')) || 0.4,
     }, readDraft() || {}, extra || {});
     localStorage.setItem(DRAFT_KEY, JSON.stringify(next));
@@ -824,7 +824,7 @@ function readCfg(){
     theme: $('theme').value.trim(),
     duration: Number($('duration').value) || 60,
     aspectRatio: $('aspectRatio').value,
-    frameMegapixels: Number($('frameMegapixels').value) || 8,
+    frameMegapixels: Number($('frameMegapixels').value) || 1.5,
     megapixels: Number($('megapixels').value) || 0.4,
   };
 }
@@ -876,10 +876,15 @@ async function resume(){
   if (!job) return;
   const btn = $('btn-resume');
   const phase = btn.dataset.phase || 'videos';
+  /* 面板上的参数改了就要生效（比如把静帧 MP 从 8 降到 1.5 再重试），
+     /continue 支持这几个字段覆盖。 */
+  const cfg = readCfg();
+  const overrides = {};
+  ['aspectRatio', 'frameMegapixels', 'megapixels'].forEach(function(k){ if (cfg[k] !== undefined && cfg[k] !== '') overrides[k] = cfg[k]; });
   try {
     state.busy = '继续：' + phase;
     renderBusy();
-    await api('/continue', { method: 'POST', body: JSON.stringify({ id: job.id, phase: phase }) });
+    await api('/continue', { method: 'POST', body: JSON.stringify({ id: job.id, phase: phase, params: overrides }) });
     await refreshJob();
     toast('继续跑起来了');
   } catch (err) { toast('失败：' + err.message); }
@@ -978,7 +983,7 @@ async function openInBrowser(){
   $('theme').value = params.theme || '';
   $('duration').value = params.duration || (plan && plan.duration) || 60;
   if (params.aspectRatio) $('aspectRatio').value = params.aspectRatio;
-  $('frameMegapixels').value = params.frameMegapixels || 8;
+  $('frameMegapixels').value = params.frameMegapixels || 1.5;
   $('megapixels').value = params.megapixels || 0.4;
 
   /* ?new=1：新项目草稿，从浏览器里恢复，别退回历史任务。

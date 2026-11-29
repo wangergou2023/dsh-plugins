@@ -149,16 +149,26 @@
 ## F24 · 夜景镜压成黑块（成片几乎看不出内容）
 
 **症状**：60 秒 8 镜的夜景片，30s / 40s 两段几乎是纯黑，只剩一片反光。
-**根因**：两头叠加——① 夜景宽镜的生成本身就低照度（没有给主体留可读的亮）；② 后处理固定用 eq=contrast=1.07:brightness=-0.015:gamma=0.98 + curves=preset=medium_contrast + ignette=angle=PI/5，对夜景等于再压一层。
+**根因**：两头叠加——① 夜景宽镜的生成本身就低照度（没有给主体留可读的亮）；② 后处理固定用 eq=contrast=1.07:brightness=-0.015:gamma=0.98 + curves=preset=medium_contrast + vignette=angle=PI/5，对夜景等于再压一层。
 **现在**：
-- 生成端（composeFramePrompt / composeVideoPrompt）在 	ime/scene 命中 /夜|深夜|凌晨|雨夜|天黑/ 时追加一句「夜景的可用光落在主体上：脸、手和道具的轮廓在暗部里仍能看清…」；
-- 后处理端 probeLuma() 量源片 YAVG（signalstats 的 lavfi.signalstats.YAVG），luma < 52 判为夜片 → 换 eq=contrast=1.05:brightness=0.03:saturation=1.06:gamma=1.07 + curves=preset=linear + ignette=angle=PI/8。
+- 生成端（composeFramePrompt / composeVideoPrompt）在 	time/scene 命中 /夜|深夜|凌晨|雨夜|天黑/ 时追加一句「夜景的可用光落在主体上：脸、手和道具的轮廓在暗部里仍能看清…」；
+- 后处理端 probeLuma() 量源片 YAVG（signalstats 的 lavfi.signalstats.YAVG），luma < 52 判为夜片 → 换 eq=contrast=1.05:brightness=0.03:saturation=1.06:gamma=1.07 + curves=preset=linear + vignette=angle=PI/8。
 **坑**：probe 一开始取前 6 帧，片头 fade-in 是黑场，任何片子都被判成夜片 → 必须 `-ss 3` 之后再采样。
 **待验证**：下一支夜景片（重制《玻璃雨》或新题材）看 30s/40s 是否还黑。
 
 ## F25 · 拆镜后四镜共用同一句动作
 
-**症状**：8 镜里第 2–5 镜（同一场对话拆出来的四段）ction 字面完全一样，成片看着像"同一件事重复四遍"。
-**根因**：expandDialogueBeats 拆镜时只分了台词与景别，ction 统一写成「原句 + （同一动作的下一半）」，等于四段一个动作。
+**症状**：8 镜里第 2–5 镜（同一场对话拆出来的四段）action 字面完全一样，成片看着像"同一件事重复四遍"。
+**根因**：expandDialogueBeats 拆镜时只分了台词与景别，action 统一写成「原句 + （同一动作的下一半）」，等于四段一个动作。
 **现在**：splitActionFor(action, i, parts) 把原动作按句切（[；;。]，不够再按 [；;。，,、]，仍不够则最后几段「…这一下停住，没再继续」），每段分到不同的一拍。
 **验证**：单测里一句三拍的动作拆成「举到玻璃上；伞尖轻碰玻璃」「女孩抬头看伞；手从帽檐滑到膝盖」「身子往台阶里缩了半寸」。
+
+## F26 · 全新任务跑到「拼接并压上原曲」就报「没有可拼接的镜头视频」
+
+**症状**：一键到底（/run）开局正常：出歌、定妆、地点、道具全做完，然后直接跳到拼接，7 分钟后失败，界面显示「failed · 拼接并压上原曲」，日志 `没有可拼接的镜头视频`；job JSON 里 `framesDone: true` 但 shots 一张静帧都没有、视频 0 段。
+**根因**：`jobStore.create()` 生成的 job 里 `shots: []`；`execute()` 第 3 步把新排的镜头只 `jobPatch` 进库里（`await jobPatch(job.id, { plan, shots, total })`），**没有把 shots 接回内存里的 job 参数对象**。后面「静帧」「视频」两个循环都是 `for (const shot of job.shots)`，于是跑 0 次 → `framesDone: true` → 一路跑到拼接 → 没有片段。
+同一个漏接还悄悄伤了别的东西：heroes/plates/props 也只在库里不在内存 → 静帧/视频取参考图时 `(job.heroes || [])` 是空数组，人物一致性偷偷丢失（不报错，只是画出来不像）。
+**现在**：`execute()` 里 `job = { ...job, plan, shots, total }`，heroes/plates/props 同样在 patch 之后接回内存；静帧/视频循环成功时 `Object.assign(shot, {…})` 同步本地镜头（接龙要读的 `prev.comfyVideo` 也才拿得到）；空分镜表、零视频各加一句人话错误。
+**验证**：一镜 12 秒的新任务（`phase=frames`，静帧 1.0MP）跑 313 秒 → `paused / frames / 静帧就绪，等你审`，frames=1。修之前同一路径 100% 跳到拼接。
+**顺手**：静帧(MP) 面板默认从 8 降到 1.5（8MP 每张静帧要三四分钟，7 镜光静帧就半小时）；「重试/继续」现在会把面板上改过的 比例 / 静帧MP / 视频MP 一起提交，不用重建任务。
+**教训**：改 `docs/*.md` 和 `lib/*.js` 一律用编辑工具写文件，别用 PowerShell 双引号 here-string —— 反引号在里面是转义符，`` `a ``/`` `f ``/`` `v ``/`` `t `` 会吃掉后面的字母（本文件 F24 段的 `vignette`、`time/scene` 就是早先这么写坏的）。
