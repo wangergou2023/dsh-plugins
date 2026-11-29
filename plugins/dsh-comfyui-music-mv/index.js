@@ -38,6 +38,7 @@ import { text, llmText, friendlyError } from './lib/llm.js';
 import { planSystemPrompt, planScriptPrompt, shotsPrompt, shotBatches, scenesForBatch } from './lib/prompts.js';
 import { repairBookend, relieveSilence, reviewPlan, comparePlans, comparePlansFair, rewriteShots, addWarmBeat, focusSignShot } from './lib/repairs.js';
 import { JobStore } from './lib/jobs.js';
+import { zipStore, unzip, looksLikeZip } from './lib/zip.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_DIR = HERE;
@@ -254,6 +255,53 @@ async function readLocalFile(value) {
   if (!item || !path.isAbsolute(item)) return null;
   const buffer = await fs.readFile(item);
   return { buffer, name: path.basename(item) };
+}
+
+/**
+ * 导入别人的项目包、或者换了台机器之后，素材文件在本地、ComfyUI 的 input 里还没有
+ * （comfy 名是空的）。别处（lib/mv.js）是按 comfy 名筛参考图的，空着就被丢掉，
+ * 拍出来直接换一张脸。所以真正开跑前统一补传一次。
+ */
+async function ensureJobUploads(client, job) {
+  if (!job) return 0;
+  const stamp = Date.now().toString(36);
+  let uploaded = 0;
+  const push = async (file, prefix) => {
+    if (!file) return '';
+    try {
+      const buffer = await fs.readFile(file);
+      const name = await client.upload(buffer, prefix + (path.extname(file) || '.png'), mimeOfName(file));
+      uploaded += 1;
+      return name;
+    } catch {
+      return '';
+    }
+  };
+  const heroes = job.heroes || [];
+  for (let i = 0; i < heroes.length; i += 1) {
+    const hero = heroes[i];
+    if (!hero) continue;
+    if (hero.file && !hero.comfy) hero.comfy = await push(hero.file, `mv_hero_${job.id}_${i + 1}_${stamp}`);
+    if (hero.humanFile && !hero.humanComfy) hero.humanComfy = await push(hero.humanFile, `mv_hero_h_${job.id}_${i + 1}_${stamp}`);
+    if (hero.transFile && !hero.transComfy) hero.transComfy = await push(hero.transFile, `mv_hero_t_${job.id}_${i + 1}_${stamp}`);
+  }
+  const plates = job.plates || [];
+  for (let i = 0; i < plates.length; i += 1) {
+    const plate = plates[i];
+    if (plate && plate.file && !plate.comfy) plate.comfy = await push(plate.file, `mv_plate_${job.id}_${i + 1}_${stamp}`);
+  }
+  const props = job.props || [];
+  for (let i = 0; i < props.length; i += 1) {
+    const prop = props[i];
+    if (prop && prop.file && !prop.comfy) prop.comfy = await push(prop.file, `mv_prop_${job.id}_${i + 1}_${stamp}`);
+  }
+  for (const shot of job.shots || []) {
+    if (shot && shot.frameFile && !shot.frame) shot.frame = await push(shot.frameFile, `mv_frame_${job.id}_${shot.index}_${stamp}`);
+  }
+  if (uploaded) {
+    await jobPatch(job.id, { heroes, plates, props, shots: job.shots });
+  }
+  return uploaded;
 }
 
 /* ---------- 单镜头的两步：静帧 / 视频 ---------- */
@@ -616,6 +664,9 @@ async function execute(job, params) {
   const client = new ComfyClient(params.host || DEFAULT_HOST);
   const alive = await client.alive();
   if (alive === null) throw new Error('连不上 ComfyUI（默认 127.0.0.1:8188），请先启动它');
+
+  // 导入来的项目：素材在本地但 ComfyUI input 里没有，先补传，否则认不出人
+  await ensureJobUploads(client, job).catch(() => 0);
 
   const total = () => (job.shots || []).length;
 
@@ -1805,6 +1856,7 @@ export function apply(ctx) {
           const client = new ComfyClient();
           const alive = await client.alive();
           if (!alive) throw new Error('连不上 ComfyUI');
+          await ensureJobUploads(client, job).catch(() => 0);
           await jobStore.patchShot(id, index, { frameStatus: 'running', error: null });
           const still = await renderFrame(client, job, job.plan, shot, job.params);
           await jobStore.patchShot(id, index, {
@@ -2045,6 +2097,183 @@ export function apply(ctx) {
       },
     }));
 
+    /** 导出项目包（zip）：发给别人继续做，定妆/地点/道具图一起带走。 */
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/api/comfyui-music-mv/export-bundle',
+      handler: async (request, response) => {
+        const url = new URL(request.url, 'http://localhost');
+        const id = String(url.searchParams.get('id') || '');
+        await jobStore.refresh();
+        const job = id ? jobStore.get(id) : jobStore.list()[0];
+        if (!job) { sendJson(response, 404, { error: 'not_found', id }); return; }
+        try {
+          const { buffer, project } = await buildBundle(job, {
+            clips: String(url.searchParams.get('clips') || '') !== '',
+            film: String(url.searchParams.get('film') || '') !== '',
+          });
+          const title = String(project.title || 'MV').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40) || 'MV';
+          response.writeHead(200, {
+            'content-type': 'application/zip',
+            'content-disposition': attachmentHeader(`${title}_项目包.zip`),
+            'content-length': String(buffer.length),
+            'cache-control': 'no-store',
+          });
+          response.end(buffer);
+        } catch (error) {
+          sendJson(response, 500, { error: 'export_failed', message: friendlyError(error) });
+        }
+      },
+    }));
+
+    /** 导入项目包（zip 原始字节）：新建一个项目，剧本+素材一起还原。 */
+    disposers.push(webServer.register({
+      kind: 'exact',
+      path: '/api/comfyui-music-mv/import-bundle',
+      handler: async (request, response) => {
+        if (request.method !== 'POST') { sendJson(response, 405, { error: 'method_not_allowed' }); return; }
+        if (!sameOrigin(request)) { sendJson(response, 403, { error: 'forbidden: same-origin only' }); return; }
+        let raw = Buffer.alloc(0);
+        try { raw = await readRawBody(request); } catch { raw = Buffer.alloc(0); }
+        if (!looksLikeZip(raw)) { sendJson(response, 400, { error: 'bad_bundle', message: '这不是项目包（zip）' }); return; }
+        let entries;
+        try { entries = unzip(raw); } catch (error) { sendJson(response, 400, { error: 'bad_bundle', message: friendlyError(error) }); return; }
+        const projectBuf = entries.get('project.json');
+        if (!projectBuf) { sendJson(response, 400, { error: 'bad_bundle', message: '项目包里没有 project.json' }); return; }
+        let project = null;
+        try { project = JSON.parse(projectBuf.toString('utf8')); } catch { project = null; }
+        if (!project) { sendJson(response, 400, { error: 'bad_bundle', message: 'project.json 解析失败' }); return; }
+        const planSrc = project.plan || project;
+        if (!planSrc || !Array.isArray(planSrc.shots)) { sendJson(response, 400, { error: 'bad_project', message: '这不是一个 MV 方案（缺 shots）' }); return; }
+
+        try {
+          const plan = normalizePlan(planSrc, { duration: planSrc.duration, shotCount: planSrc.shots.length });
+          const params = { ...(project.params || {}) };
+          delete params.plan;
+          delete params.shots;
+          const job = jobStore.create(params);
+          const baseDir = path.join(DATA_DIR, job.id);
+
+          const writeEntry = async (rel) => {
+            const buf = rel ? entries.get(rel) : null;
+            if (!buf) return { file: '', data: null };
+            const target = safeJoin(baseDir, rel);
+            if (!target) return { file: '', data: null };
+            await fs.mkdir(path.dirname(target), { recursive: true });
+            await fs.writeFile(target, buf);
+            return { file: target, data: buf };
+          };
+
+          const client = new ComfyClient();
+          let comfyOnline = true;
+          const upload = async (file, data, name) => {
+            if (!file || !data) return '';
+            try { return await client.upload(data, name, 'image/png'); } catch { comfyOnline = false; return ''; }
+          };
+
+          const stamp = Date.now().toString(36);
+          const heroes = [];
+          const heroSrc = (project.assets && project.assets.heroes) || [];
+          for (let i = 0; i < heroSrc.length; i += 1) {
+            const source = heroSrc[i] || {};
+            const main = await writeEntry(source.rel);
+            if (!main.file) continue;
+            const human = source.humanRel ? await writeEntry(source.humanRel) : { file: '', data: null };
+            const trans = source.transRel ? await writeEntry(source.transRel) : { file: '', data: null };
+            heroes.push({
+              label: source.label || '', look: source.look || '', form: source.form || '',
+              file: main.file,
+              comfy: await upload(main.file, main.data, `mv_hero_${job.id}_${i + 1}_${stamp}${extOf(main.file, '.png')}`),
+              humanFile: human.file || '',
+              humanComfy: await upload(human.file, human.data, `mv_hero_h_${job.id}_${i + 1}_${stamp}${extOf(human.file, '.png')}`),
+              transFile: trans.file || '',
+              transComfy: await upload(trans.file, trans.data, `mv_hero_t_${job.id}_${i + 1}_${stamp}${extOf(trans.file, '.png')}`),
+            });
+          }
+
+          const plates = [];
+          const plateSrc = (project.assets && project.assets.plates) || [];
+          for (let i = 0; i < plateSrc.length; i += 1) {
+            const source = plateSrc[i] || {};
+            const got = await writeEntry(source.rel);
+            if (!got.file) continue;
+            plates.push({
+              key: source.key || '', heading: source.heading || '',
+              sceneNos: source.sceneNos || [], shots: source.shots || [],
+              file: got.file,
+              comfy: await upload(got.file, got.data, `mv_plate_${job.id}_${i + 1}_${stamp}${extOf(got.file, '.png')}`),
+            });
+          }
+
+          const props = [];
+          const propSrc = (project.assets && project.assets.props) || [];
+          for (let i = 0; i < propSrc.length; i += 1) {
+            const source = propSrc[i] || {};
+            const got = await writeEntry(source.rel);
+            if (!got.file) continue;
+            props.push({
+              name: source.name || '', meaning: source.meaning || '', shots: source.shots || [],
+              file: got.file,
+              comfy: await upload(got.file, got.data, `mv_prop_${job.id}_${i + 1}_${stamp}${extOf(got.file, '.png')}`),
+            });
+          }
+
+          const shots = plan.shots.map((shot, index) => {
+            const meta = (project.shots || []).find((s) => Number(s.index) === index) || {};
+            const merged = { ...shot, ...meta, index };
+            merged.frameFile = '';
+            merged.frame = '';
+            merged.video = '';
+            merged.comfyVideo = '';
+            if (!meta.frameRel) merged.frameStatus = '';
+            if (!meta.videoRel) merged.videoStatus = '';
+            return merged;
+          });
+          for (const shot of shots) {
+            const src = (project.shots || []).find((s) => Number(s.index) === Number(shot.index)) || {};
+            if (src.frameRel) {
+              const got = await writeEntry(src.frameRel);
+              if (got.file) {
+                const no = String(Number(shot.index) + 1).padStart(2, '0');
+                shot.frameFile = got.file;
+                shot.frame = await upload(got.file, got.data, `mv_frame_${job.id}_${no}${extOf(got.file, '.png')}`);
+              }
+            }
+            if (src.videoRel) {
+              const got = await writeEntry(src.videoRel);
+              if (got.file) shot.video = got.file;
+            }
+          }
+
+          let song = null;
+          if (project.song && project.song.rel) {
+            const got = await writeEntry(project.song.rel);
+            if (got.file) song = { file: got.file, name: project.song.name || path.basename(got.file), duration: project.song.duration || 0 };
+          }
+
+          const framesDone = shots.filter((s) => s.frameFile).length;
+          const clipsDone = shots.filter((s) => s.video).length;
+          const stageLabel = `已导入项目包：剧本 ${shots.length} 镜`
+            + (heroes.length ? `｜定妆 ${heroes.length}` : '')
+            + (framesDone ? `｜静帧 ${framesDone}/${shots.length}` : '')
+            + (clipsDone ? `｜片段 ${clipsDone}/${shots.length}` : '');
+          await jobStore.patch(job.id, {
+            plan, shots, heroes, plates, props, song,
+            params: { ...params, plan, shotCount: shots.length, duration: plan.duration || params.duration },
+            status: 'interrupted', stage: 'imported', stageLabel, error: '',
+            total: shots.length, importedAt: Date.now(), importedFrom: project.exportedAt || '',
+          });
+          sendJson(response, 200, {
+            ok: true, id: job.id, title: plan.title || '', shots: shots.length,
+            heroes: heroes.length, plates: plates.length, props: props.length,
+            frames: framesDone, clips: clipsDone, comfyOnline, stageLabel,
+          });
+        } catch (error) {
+          sendJson(response, 400, { error: 'import_failed', message: friendlyError(error) });
+        }
+      },
+    }));
+
     /** 导入方案：校验并规整后返回给面板，不直接开跑。 */
     disposers.push(webServer.register({
       kind: 'exact',
@@ -2165,8 +2394,164 @@ export function apply(ctx) {
       return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe)}`;
     }
 
-    async function streamFile(request, response, file, mime, extraHeaders) {
-      let buffer;
+    /* ---------------- 项目包：同一批角色打包发给别人继续做 ---------------- */
+
+    const BUNDLE_SKIP = new Set(['comfy', 'comfyFrame', 'comfyVideo', 'humanComfy', 'transComfy', 'frame']);
+
+    function relOf(job, file) {
+      if (!file) return '';
+      const base = path.join(DATA_DIR, job.id);
+      const rel = path.relative(base, file);
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return rel.split(path.sep).join('/');
+      return path.basename(file);
+    }
+
+    function extOf(file, fallback) {
+      const ext = (path.extname(String(file || '')) || '').toLowerCase();
+      return /^\.[a-z0-9]{2,5}$/.test(ext) ? ext : (fallback || '.png');
+    }
+
+    /** 把本地文件塞进 zip 里，返回 zip 内的相对路径（读不到就返回空串）。 */
+    async function putAsset(files, name, file) {
+      if (!file) return '';
+      let data = null;
+      try { data = await fs.readFile(file); } catch { return ''; }
+      files.push({ name, data });
+      return name;
+    }
+
+    /**
+     * 打项目包。带的是"重新生成要用到的东西"：剧本+参数+分镜元数据，以及
+     * 定妆/地点/道具图（这几张决定人是不是同一个人）；静帧默认带上，
+     * 视频片段默认不带（几十 MB），要就跟 options.clips 说。
+     */
+    async function buildBundle(job, options) {
+      const opt = options || {};
+      const files = [];
+      const assets = { heroes: [], plates: [], props: [] };
+
+      for (let i = 0; i < (job.heroes || []).length; i += 1) {
+        const hero = job.heroes[i] || {};
+        const entry = { label: hero.label || '', look: hero.look || '', form: hero.form || '' };
+        entry.rel = await putAsset(files, `heroes/hero-${i + 1}${extOf(hero.file)}`, hero.file);
+        if (hero.humanFile && hero.humanFile !== hero.file) {
+          entry.humanRel = await putAsset(files, `heroes/hero-${i + 1}-human${extOf(hero.humanFile)}`, hero.humanFile);
+        }
+        if (hero.transFile) {
+          entry.transRel = await putAsset(files, `heroes/hero-${i + 1}-trans${extOf(hero.transFile)}`, hero.transFile);
+        }
+        assets.heroes.push(entry);
+      }
+
+      for (let i = 0; i < (job.plates || []).length; i += 1) {
+        const plate = job.plates[i] || {};
+        assets.plates.push({
+          key: plate.key || '', heading: plate.heading || '', sceneNos: plate.sceneNos || [], shots: plate.shots || [],
+          rel: await putAsset(files, `plates/plate-${i + 1}${extOf(plate.file)}`, plate.file),
+        });
+      }
+
+      for (let i = 0; i < (job.props || []).length; i += 1) {
+        const prop = job.props[i] || {};
+        assets.props.push({
+          name: prop.name || '', meaning: prop.meaning || '', shots: prop.shots || [],
+          rel: await putAsset(files, `props/prop-${i + 1}${extOf(prop.file)}`, prop.file),
+        });
+      }
+
+      const shots = [];
+      for (const shot of job.shots || []) {
+        const meta = {};
+        for (const [key, value] of Object.entries(shot)) {
+          if (BUNDLE_SKIP.has(key)) continue;
+          if (key === 'frameFile' || key === 'video' || key === 'tailFrame') continue;
+          meta[key] = value;
+        }
+        const no = String((Number(shot.index) || 0) + 1).padStart(2, '0');
+        if (shot.frameFile) meta.frameRel = await putAsset(files, `frames/shot-${no}${extOf(shot.frameFile)}`, shot.frameFile);
+        if (opt.clips && shot.video) meta.videoRel = await putAsset(files, `clips/shot-${no}${extOf(shot.video, '.mp4')}`, shot.video);
+        shots.push(meta);
+      }
+
+      let song = null;
+      if (job.song && job.song.file) {
+        const rel = await putAsset(files, `song/${path.basename(job.song.file)}`, job.song.file);
+        if (rel) song = { rel, name: job.song.name || path.basename(job.song.file), duration: job.song.duration || 0 };
+      }
+
+      let film = '';
+      if (opt.film && job.file) film = await putAsset(files, 'film.mp4', job.file);
+
+      const project = {
+        kind: 'mv-project',
+        version: 2,
+        app: 'dsh-comfyui-music-mv',
+        exportedAt: new Date().toISOString(),
+        title: (job.plan && job.plan.title) || 'MV',
+        duration: (job.plan && job.plan.duration) || (job.params && job.params.duration) || 0,
+        plan: job.plan || null,
+        params: job.params || {},
+        assets,
+        shots,
+        song,
+        film,
+        withClips: !!opt.clips,
+      };
+
+      files.unshift({ name: 'project.json', data: Buffer.from(JSON.stringify(project, null, 2), 'utf8') });
+      files.push({ name: 'README.txt', data: Buffer.from(bundleReadme(job, project), 'utf8') });
+      return { buffer: zipStore(files), project, count: files.length };
+    }
+
+    function bundleReadme(job, project) {
+      const plan = project.plan || {};
+      const chars = (plan.characters || []).map((c) => c.name).filter(Boolean).join('、') || '无';
+      const props = (plan.props || []).map((p) => p.name).filter(Boolean).join('、') || '无';
+      return [
+        `《${project.title}》音乐 MV 项目包`,
+        `导出时间：${project.exportedAt}`,
+        `歌长：${Math.round(Number(project.duration) || 0)} 秒　｜　镜头：${(plan.shots || []).length} 个　｜　角色：${chars}　｜　物件：${props}`,
+        '',
+        '【怎么用】',
+        '1. 打开 DSH 里的「音乐 MV」工作台；',
+        '2. 点左侧「⇧ 导入」，选这个 zip；导入会新建一个项目，剧本、参数、',
+        '   定妆图/地点图/道具图、已有的静帧都会一起还原；',
+        '3. 想接着做就点「继续」：已经做过的静帧不会重画，没做的镜头接着往下跑。',
+        '',
+        '【里面是什么】',
+        '  project.json        剧本 + 参数 + 分镜 + 素材索引（导入就是读它）',
+        '  heroes/*.png        角色定妆图（决定"是不是同一个人"，别删）',
+        '  plates/*.png        地点图',
+        '  props/*.png         道具图',
+        '  frames/*.png        已经出好的静帧（没有就是你还没跑到那一步）',
+        '  song/*              这首歌的音频',
+        '  film.mp4            成片（如果导出时勾了带上成片）',
+        '  clips/*.mp4         单镜头视频（如果导出时勾了带上片段）',
+        '',
+        '【需要什么环境】',
+        '  ComfyUI（127.0.0.1:8188）+ 生成这版用到的模型：',
+        '  出歌 YuE2 / 定妆与静帧 Krea2、Qwen 图编辑 / 视频 MiniMax H3 / 放大 SeedVR2。',
+        '  模型不一样也能导进来，只是继续跑出来的画风会跟着你的模型走。',
+        '',
+        '【提示】',
+        '  包里的图是原来那几台机器上生成的；导入后插件会把它们重新上传到',
+        '  你自己 ComfyUI 的 input 目录，所以换机器不会出现"找不到参考图"。',
+        '  导入时如果 ComfyUI 没开，素材照样写进项目目录，等 ComfyUI 开了',
+        '  再点「继续」会自动补上传。',
+        '',
+        `—— 由 dsh-comfyui-music-mv 导出（${(job.shots || []).length} 镜 / ${Math.round(Number(project.duration) || 0)} 秒）`,
+        '',
+      ].join('\n');
+    }
+
+    /** 导入时把包里的相对路径写到新项目目录（挡住 ../ 这种越界路径）。 */
+    function safeJoin(baseDir, rel) {
+      const clean = String(rel || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!clean || clean.split('/').includes('..')) return '';
+      return path.join(baseDir, ...clean.split('/'));
+    }
+
+    async function streamFile(request, response, file, mime, extraHeaders) {      let buffer;
       try { buffer = await fs.readFile(file); } catch { sendJson(response, 404, { error: 'file_missing' }); return; }
       const size = buffer.length;
       const base = { 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600', ...(extraHeaders || {}) };

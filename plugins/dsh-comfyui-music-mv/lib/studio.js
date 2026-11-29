@@ -235,7 +235,7 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
         <button class="btn" id="btn-import">⇧ 导入</button>
         <a class="btn" id="btn-download" style="display:none" download>⬇ 下载成片</a>
         <button class="btn" id="btn-new">＋ 新建</button>
-        <input id="file-import" type="file" accept=".json,application/json" style="display:none">
+        <input id="file-import" type="file" accept=".json,.zip,application/json,application/zip" style="display:none">
       </div>
       <div class="note" id="busy-line" style="min-height:17px"></div>
     </div>
@@ -504,6 +504,7 @@ function renderMain(){
     html += '<a class="btn" target="_blank" rel="noreferrer" href="' + API + '/book?id=' + encodeURIComponent(job.id) + '">导演本</a>';
     html += '<a class="btn" target="_blank" rel="noreferrer" href="' + API + '/board?id=' + encodeURIComponent(job.id) + '">分镜板</a>';
     html += '<a class="btn" href="' + API + '/export?id=' + encodeURIComponent(job.id) + '">导出方案</a>';
+    html += '<a class="btn" href="' + API + '/export-bundle?id=' + encodeURIComponent(job.id) + '&film=1" download title="把剧本、参数、定妆/地点/道具图、静帧、歌和成片打成一个 zip，发给别人可以直接导入继续做">⬇ 导出项目包</a>';
   }
   html += '</div>';
   if (job && job.song && job.song.file) {
@@ -813,6 +814,20 @@ async function onImportFile(event){
   const file = event.target.files && event.target.files[0];
   if (!file) return;
   try {
+    const isZip = /\.zip$/i.test(file.name) || (file.type || '').indexOf('zip') >= 0;
+    if (isZip) {
+      toast('正在导入项目包（' + (file.size / 1048576).toFixed(1) + ' MB）…');
+      const res = await fetch(API + '/import-bundle', {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: file,
+      });
+      const out = await res.json();
+      if (!res.ok || !out.ok) throw new Error(out.message || out.error || ('HTTP ' + res.status));
+      toast('导入好了：《' + (out.title || '') + '》' + out.shots + ' 镜' + (out.frames ? '，带 ' + out.frames + ' 张静帧' : ''));
+      setTimeout(function(){ location.href = location.pathname + '?id=' + encodeURIComponent(out.id); }, 700);
+      return;
+    }
     const text = await file.text();
     const out = await api('/import', { method: 'POST', body: JSON.stringify({ project: JSON.parse(text) }) });
     state.plan = out.plan;
