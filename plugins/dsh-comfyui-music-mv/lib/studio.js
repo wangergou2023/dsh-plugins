@@ -233,6 +233,7 @@ export function renderStudio({ job = null, jobs = [], meta = null, lint = null, 
         <button class="btn primary" id="btn-plan">🎬 生成剧本</button>
         <button class="btn" id="btn-run">一键到底</button>
         <button class="btn" id="btn-import">⇧ 导入</button>
+        <a class="btn" id="btn-download" style="display:none" download>⬇ 下载成片</a>
         <button class="btn" id="btn-new">＋ 新建</button>
         <input id="file-import" type="file" accept=".json,application/json" style="display:none">
       </div>
@@ -495,6 +496,7 @@ function renderMain(){
   if (job && job.error) html += '<div class="note" style="color:#c6353c">' + esc(job.error) + '</div>';
   html += '<div class="film-actions">';
   if (hasFilm) {
+    html += '<a class="btn primary" href="' + API + '/media?id=' + encodeURIComponent(job.id) + '&dl=1" download>⬇ 下载成片</a>';
     html += '<a class="btn" target="_blank" rel="noreferrer" href="' + API + '/media?id=' + encodeURIComponent(job.id) + '">打开原文件</a>';
     html += '<button class="btn" data-act="stitch">重新合成</button>';
   }
@@ -720,9 +722,18 @@ async function openJob(id){
   } catch (err) { toast('打不开这个任务：' + err.message); }
 }
 
+function syncDownload(){
+  const btn = $('btn-download');
+  if (!btn) return;
+  const job = state.job;
+  const ready = !!(job && job.file && job.status === 'done');
+  btn.style.display = ready ? '' : 'none';
+  if (ready) btn.href = API + '/media?id=' + encodeURIComponent(job.id) + '&dl=1';
+}
+
 function renderAll(){
   try {
-    renderTop(); renderRail(); renderMain();
+    syncDownload(); renderTop(); renderRail(); renderMain();
   } catch (error) {
     document.title = 'ERR ' + ((error && error.message) || error);
     console.error(error);

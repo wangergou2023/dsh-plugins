@@ -359,39 +359,6 @@ const STEPS = [
         };
       }, []);
 
-      // 诊断：面板嵌在什么容器里、有没有多出来的滚动条（确认后删掉）
-      React.useEffect(function () {
-        const timer = setTimeout(function () {
-          try {
-            const frame = document.querySelector('iframe');
-            if (!frame) return;
-            const box = function (el) {
-              const b = el.getBoundingClientRect();
-              return [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
-            };
-            const chain = [];
-            let node = frame;
-            while (node && chain.length < 8) {
-              const cs = getComputedStyle(node);
-              const scrolls = node.scrollHeight > node.clientHeight + 6;
-              chain.push([node.tagName, String(node.className || '').slice(0, 32), box(node), cs.overflowY, cs.height, scrolls]);
-              node = node.parentElement;
-            }
-            fetch('/api/comfyui-music-mv/diag', {
-              method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({
-                viewport: [window.innerWidth, window.innerHeight, window.devicePixelRatio],
-                doc: [document.scrollingElement.scrollHeight, document.scrollingElement.clientHeight],
-                frames: document.querySelectorAll('iframe').length,
-                frameInner: [frame.scrollHeight, frame.clientHeight],
-                chain: chain,
-              }),
-            }).catch(function () {});
-          } catch (error) { /* 诊断失败无所谓 */ }
-        }, 3500);
-        return function () { clearTimeout(timer); };
-      }, []);
 
       return h('div', {
         ref: rootRef,

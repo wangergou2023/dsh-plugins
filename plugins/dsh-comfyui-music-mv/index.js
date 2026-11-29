@@ -2031,13 +2031,11 @@ export function apply(ctx) {
           },
         };
         const safe = String(job.plan.title || 'mv').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 40);
-        // 头部值只能是 ASCII：中文名放进 filename*（RFC 5987），别直接塞进 filename="..."
-        const asciiName = safe.replace(/[^\x20-\x7E]+/g, '_') || 'mv';
         const body = JSON.stringify(project, null, 2);
         try {
           response.writeHead(200, {
             'content-type': 'application/json; charset=utf-8',
-            'content-disposition': `attachment; filename="${asciiName}.json"; filename*=UTF-8''${encodeURIComponent(safe + '.json')}`,
+            'content-disposition': attachmentHeader(safe + '.json'),
             'content-length': String(Buffer.byteLength(body)),
           });
           response.end(body);
@@ -2148,11 +2146,30 @@ export function apply(ctx) {
     }));
 
     /** 成品 / 单镜头 / 歌曲 统一走这里，支持 Range（视频要拖进度条）。 */
-    async function streamFile(request, response, file, mime) {
+    /** 成片下载名：歌名_60s.mp4 */
+    function videoFileName(job) {
+      const title = (job && job.plan && job.plan.title) || 'MV';
+      const raw = (job && (job.duration || (job.plan && job.plan.duration) || (job.params && job.params.duration))) || 0;
+      const seconds = Number(raw) > 0 ? Math.round(Number(raw)) + 's' : '';
+      return [title, seconds].filter(Boolean).join('_') + '.mp4';
+    }
+
+    /** 附件下载头：头部值只能是 ASCII，中文名走 filename*（RFC 5987）。 */
+    function attachmentHeader(name) {
+      const safe = String(name || 'video').replace(/[\\/:*?"<>|\r\n]+/g, '_').slice(0, 60) || 'video';
+      const ext = (safe.match(/\.[A-Za-z0-9]{2,5}$/) || ['.mp4'])[0];
+      let ascii = safe.replace(/[^\x20-\x7E]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '');
+      const stem = ascii.replace(/\.[A-Za-z0-9]{1,5}$/, '');
+      // 名字全是中文时 ASCII 兜底只剩扩展名，给个能认的默认名
+      if (!/[A-Za-z0-9]/.test(stem)) ascii = 'mv' + ext;
+      return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(safe)}`;
+    }
+
+    async function streamFile(request, response, file, mime, extraHeaders) {
       let buffer;
       try { buffer = await fs.readFile(file); } catch { sendJson(response, 404, { error: 'file_missing' }); return; }
       const size = buffer.length;
-      const base = { 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600' };
+      const base = { 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=3600', ...(extraHeaders || {}) };
       const match = request.headers && request.headers.range ? /bytes=(\d*)-(\d*)/.exec(request.headers.range) : null;
       if (match) {
         const start = match[1] ? Number(match[1]) : 0;
@@ -2181,7 +2198,11 @@ export function apply(ctx) {
         await jobStore.refresh();
         const job = jobStore.get(id);
         if (!job || !job.file) { sendJson(response, 404, { error: 'not_found', id }); return; }
-        await streamFile(request, response, job.file, 'video/mp4');
+        const download = String(url.searchParams.get('dl') || '') !== '';
+        const headers = download
+          ? { 'content-disposition': attachmentHeader(videoFileName(job)) }
+          : null;
+        await streamFile(request, response, job.file, 'video/mp4', headers);
       },
     }));
 
