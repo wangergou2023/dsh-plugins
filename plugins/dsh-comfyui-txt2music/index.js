@@ -79,7 +79,6 @@ export const inject = ['tools'];
 
 export function apply(ctx) {
   const tools = ctx.tools;
-  const disposers = [];
   const jobs = new JobStore(DATA_DIR);
   const records = [];
 
@@ -116,7 +115,7 @@ export function apply(ctx) {
     return job;
   }
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'txt2music_generate',
     description: '文生音乐（YuE2 3B）。style 描述曲风（流派/乐器/人声/情绪），lyrics 用 [Verse]/[Chorus] 段落标记分行写；duration 是最长秒数。',
     parameters: {
@@ -179,9 +178,9 @@ export function apply(ctx) {
         `文件：${file}`,
       ]);
     },
-  }));
+  });
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'txt2music_status',
     description: '查看文生音乐任务状态，或列出最近的任务。',
     parameters: {
@@ -204,12 +203,15 @@ export function apply(ctx) {
       if (list.length === 0) return text(['还没有文生音乐任务']);
       return text(list.map((job) => `· ${job.id} ${job.status}${job.elapsedSeconds ? ` ${job.elapsedSeconds}s` : ''}${job.error ? ' — ' + job.error : ''}`));
     },
-  }));
+  });
 
   ctx.inject(['webServer'], (webCtx) => {
-    const webServer = webCtx.get('webServer');
+    const webServer = webCtx.webServer;
+    const disposers = [];
+    webCtx.effect(() => () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+    }, 'txt2music web routes');
     registerOpenRoute(webServer, '/api/comfyui-txt2music', disposers, webCtx);
-    if (webServer === undefined) return;
 
     // ---------- meta ----------
     disposers.push(webServer.register({
@@ -595,7 +597,6 @@ export function apply(ctx) {
   });
 
   ctx.effect(() => () => {
-    for (const dispose of disposers) dispose();
     records.length = 0;
-  }, 'txt2music tools');
+  }, 'txt2music records');
 }

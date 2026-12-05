@@ -91,7 +91,6 @@ export const inject = ['tools'];
 
 export function apply(ctx) {
   const tools = ctx.tools;
-  const disposers = [];
   const jobs = new JobStore(DATA_DIR);
 
   async function materialize(client, value) {
@@ -136,7 +135,7 @@ export function apply(ctx) {
     return job;
   }
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'image_edit',
     description: '图片编辑（Qwen-Image 2.1）。image 是主体图，image2 是可选的参考图（服饰/风格）；两者都可传 ComfyUI input 里的文件名或本机绝对路径。prompt 说清楚要改什么。',
     parameters: {
@@ -213,9 +212,9 @@ export function apply(ctx) {
         `文件：${file}`,
       ]);
     },
-  }));
+  });
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'image_edit_status',
     description: '查看图片编辑任务状态，或列出最近的任务。',
     parameters: {
@@ -238,12 +237,15 @@ export function apply(ctx) {
       if (list.length === 0) return text(['还没有图片编辑任务']);
       return text(list.map((job) => `· ${job.id} ${job.status}${job.elapsedSeconds ? ` ${job.elapsedSeconds}s` : ''}${job.error ? ' — ' + job.error : ''}`));
     },
-  }));
+  });
 
   ctx.inject(['webServer'], (webCtx) => {
-    const webServer = webCtx.get('webServer');
+    const webServer = webCtx.webServer;
+    const disposers = [];
+    webCtx.effect(() => () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+    }, 'imgedit web routes');
     registerOpenRoute(webServer, '/api/comfyui-imgedit', disposers, webCtx);
-    if (webServer === undefined) return;
 
     disposers.push(webServer.register({
       kind: 'exact',
@@ -664,8 +666,4 @@ export function apply(ctx) {
       },
     }));
   });
-
-  ctx.effect(() => () => {
-    for (const dispose of disposers) dispose();
-  }, 'image-edit tools');
 }

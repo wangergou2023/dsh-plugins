@@ -104,7 +104,6 @@ export const inject = ['tools'];
 
 export function apply(ctx) {
   const tools = ctx.tools;
-  const disposers = [];
   const jobs = new JobStore(DATA_DIR);
 
   async function materialize(client, value) {
@@ -149,7 +148,7 @@ export function apply(ctx) {
     return job;
   }
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'upscale_image',
     description: '图片放大（SeedVR2 7B int8）。image 可传 ComfyUI input 里的文件名，也可传本机绝对路径（会自动上传）。显存紧张时调小 tileSize。注意：需要先下载 seedvr2 的两个模型文件。',
     parameters: {
@@ -207,9 +206,9 @@ export function apply(ctx) {
         `文件：${file}`,
       ]);
     },
-  }));
+  });
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'upscale_status',
     description: '查看放大任务状态，或列出最近的任务。',
     parameters: {
@@ -232,12 +231,15 @@ export function apply(ctx) {
       if (list.length === 0) return text(['还没有放大任务']);
       return text(list.map((job) => `· ${job.id} ${job.status}${job.elapsedSeconds ? ` ${job.elapsedSeconds}s` : ''}${job.error ? ' — ' + job.error : ''}`));
     },
-  }));
+  });
 
   ctx.inject(['webServer'], (webCtx) => {
-    const webServer = webCtx.get('webServer');
+    const webServer = webCtx.webServer;
+    const disposers = [];
+    webCtx.effect(() => () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+    }, 'upscale web routes');
     registerOpenRoute(webServer, '/api/comfyui-upscale', disposers, webCtx);
-    if (webServer === undefined) return;
 
     disposers.push(webServer.register({
       kind: 'exact',
@@ -444,8 +446,4 @@ export function apply(ctx) {
     }));
 
       });
-
-  ctx.effect(() => () => {
-    for (const dispose of disposers) dispose();
-  }, 'upscale tools');
 }

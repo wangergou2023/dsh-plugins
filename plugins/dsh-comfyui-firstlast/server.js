@@ -180,7 +180,6 @@ export const inject = ['tools'];
 
 export function apply(ctx) {
   const tools = ctx.tools;
-  const disposers = [];
   const jobs = new JobStore(DATA_DIR);
 
   /** 绝对路径自动上传到 ComfyUI input，返回可写进工作流的文件名。 */
@@ -231,7 +230,7 @@ export function apply(ctx) {
     return job;
   }
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'firstlast_generate',
     description:
       '首尾帧生视频（MiniMax H3 i2v）：给一张首帧（必填）和一张尾帧（可选），模型补出中间过程。两张图都可以是本机绝对路径（会自动上传），也可以是 ComfyUI input 里的文件名。16GB 显存跑这个模型很慢，建议 background。',
@@ -290,9 +289,9 @@ export function apply(ctx) {
       ]);
 
     },
-  }));
+  });
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'firstlast_status',
     description: '查首尾帧生视频任务进度，或列出最近的任务。',
     parameters: {
@@ -324,10 +323,15 @@ export function apply(ctx) {
         : ['还没有任务']);
 
     },
-  }));
+  });
 
   ctx.inject(['webServer'], (webCtx) => {
     const webServer = webCtx.webServer;
+    // 路由归这一次 webServer 注入所有；服务重载或注册中途失败也要释放。
+    const disposers = [];
+    webCtx.effect(() => () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+    }, 'firstlast web routes');
     registerOpenRoute(webServer, '/api/comfyui-firstlast', disposers, webCtx);
     const base = '/api/comfyui-firstlast';
 
@@ -620,12 +624,6 @@ export function apply(ctx) {
         }
       },
     }));
-  });
-
-  ctx.on('dispose', () => {
-    for (const dispose of disposers) {
-      try { dispose(); } catch { /* ignore */ }
-    }
   });
 }
 

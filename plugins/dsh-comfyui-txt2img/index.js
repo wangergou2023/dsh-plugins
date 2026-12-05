@@ -115,7 +115,6 @@ export const inject = ['tools'];
 
 export function apply(ctx) {
   const tools = ctx.tools;
-  const disposers = [];
   const jobs = new JobStore(DATA_DIR);
 
   function startJob(job, params) {
@@ -152,7 +151,7 @@ export function apply(ctx) {
     return job;
   }
 
-  disposers.push(tools.register({
+  tools.register({
     name: 't2i_generate',
     description: '文生图（Krea2 Turbo，默认 8 步）。可一次出多张；图里自带 ComfyUI 的提示词扩写节点（expand=true 时启用）。',
     parameters: {
@@ -213,9 +212,9 @@ export function apply(ctx) {
         ...files.map((f) => '· ' + f),
       ]);
     },
-  }));
+  });
 
-  disposers.push(tools.register({
+  tools.register({
     name: 't2i_status',
     description: '查看文生图任务状态，或列出最近的任务。',
     parameters: {
@@ -238,12 +237,15 @@ export function apply(ctx) {
       if (list.length === 0) return text(['还没有文生图任务']);
       return text(list.map((job) => `· ${job.id} ${job.status}${job.elapsedSeconds ? ` ${job.elapsedSeconds}s` : ''}${job.count ? ` ${job.count} 张` : ''}${job.error ? ' — ' + job.error : ''}`));
     },
-  }));
+  });
 
   ctx.inject(['webServer'], (webCtx) => {
-    const webServer = webCtx.get('webServer');
+    const webServer = webCtx.webServer;
+    const disposers = [];
+    webCtx.effect(() => () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+    }, 'txt2img web routes');
     registerOpenRoute(webServer, '/api/comfyui-txt2img', disposers, webCtx);
-    if (webServer === undefined) return;
 
     disposers.push(webServer.register({
       kind: 'exact',
@@ -500,8 +502,4 @@ export function apply(ctx) {
     }));
 
       });
-
-  ctx.effect(() => () => {
-    for (const dispose of disposers) dispose();
-  }, 't2i tools');
 }

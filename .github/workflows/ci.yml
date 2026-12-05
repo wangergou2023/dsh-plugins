@@ -15,3 +15,7 @@ jobs:
           node-version: 22
       - name: Check plugin manifests
         run: node scripts/check-manifests.mjs
+      - name: Check generated ComfyUI clients
+        run: node scripts/sync-comfy-client.mjs --check
+      - name: Test ComfyUI transport and plugin lifecycle
+        run: node --test scripts/comfy-client.test.mjs scripts/comfy-plugin-lifecycle.test.mjs

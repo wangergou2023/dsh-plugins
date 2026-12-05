@@ -187,7 +187,6 @@ export const inject = ['tools'];
 
 export function apply(ctx) {
   const tools = ctx.tools;
-  const disposers = [];
   const jobs = new JobStore(DATA_DIR);
 
   async function materialize(client, items) {
@@ -236,7 +235,7 @@ export function apply(ctx) {
     return job;
   }
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'ref2v_generate',
     description:
       '参考图/音频/视频生视频（MiniMax H3 ref2va）。images/audios/videos 可传 ComfyUI input 里的文件名，也可传本机绝对路径（会自动上传）。提示词里用 <Picture 1> / <Video 1> / <Audio 1> 按顺序指代素材。本机 16GB 显存跑 19.5GB 模型会极慢甚至 OOM，长任务建议 background。',
@@ -314,9 +313,9 @@ export function apply(ctx) {
         `种子 ${summary.seed} · ${summary.lightning ? '4 步加速' : '20 步全量'} · ref_image_size=${summary.refImageSize}`,
       ]);
     },
-  }));
+  });
 
-  disposers.push(tools.register({
+  tools.register({
     name: 'ref2v_status',
     description: '查看参考生视频任务的状态，或列出最近的任务。',
     parameters: {
@@ -339,11 +338,11 @@ export function apply(ctx) {
       if (list.length === 0) return text(['还没有参考生视频任务']);
       return text(list.map((job) => `· ${job.id} ${job.status}${job.elapsedSeconds ? ` ${job.elapsedSeconds}s` : ''}${job.error ? ' — ' + job.error : ''}`));
     },
-  }));
+  });
 
   // 路由必须挂在 webServer 的子 fiber 上：apply 阶段该服务可能还没就绪，
   // 直接 ctx.get('webServer') 会拿到 undefined，导致一条路由都挂不上。
-  disposers.push(tools.register({
+  tools.register({
     name: 'ref2v_llm_probe',
     description: '诊断用：直接调一次宿主的 LLM 服务，返回模型选择、收到的 chunk 类型、推理/正文字符数。用于排查「AI 润化」拿不到正文的问题。',
     parameters: {
@@ -419,12 +418,15 @@ export function apply(ctx) {
       }
       return text(lines);
     },
-  }));
+  });
 
   ctx.inject(['webServer'], (webCtx) => {
-    const webServer = webCtx.get('webServer');
+    const webServer = webCtx.webServer;
+    const disposers = [];
+    webCtx.effect(() => () => {
+      for (const dispose of disposers.splice(0).reverse()) dispose();
+    }, 'refvideo web routes');
     registerOpenRoute(webServer, '/api/comfyui-refvideo', disposers, webCtx);
-    if (webServer === undefined) return;
 
     disposers.push(webServer.register({
       kind: 'exact',
@@ -865,9 +867,5 @@ export function apply(ctx) {
       },
     }));
   });
-
-  ctx.effect(() => () => {
-    for (const dispose of disposers) dispose();
-  }, 'ref2v tools');
 }
 

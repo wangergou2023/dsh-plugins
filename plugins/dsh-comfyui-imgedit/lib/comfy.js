@@ -1,3 +1,4 @@
+// Generated from shared/comfy.mjs. Run node scripts/sync-comfy-client.mjs --write.
 /**
  * ComfyUI 客户端（宿主进程内使用）。
  * 只做四件事：提交工作流、轮询结果、上传图片、取回产物。
